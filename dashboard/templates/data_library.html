@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Data · Cortech BD{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="{{ static_base }}/data-library.css?v={{ static_v }}">{% endblock %}
+{% block scripts %}<script src="{{ static_base }}/data-library.js?v={{ static_v }}" defer></script>{% endblock %}
 
 {% block content %}
 <section class="view-head data-head">
@@ -15,16 +16,16 @@
 </section>
 
 {% if not available %}
-<section class="panel data-unavailable" role="status">
-  <h2>The data catalogue is not ready</h2>
+<section class="panel data-unavailable" role="alert" aria-labelledby="data-error-title">
+  <h2 id="data-error-title">The data catalogue could not be loaded</h2>
   <p>{{ unavailable_reason }}</p>
 </section>
 {% else %}
-<form class="data-search" method="get" action="/data" role="search" aria-labelledby="data-title">
+<form id="data-search-form" class="data-search" method="get" action="/data" role="search" aria-labelledby="data-title">
   <label class="data-search__query" for="data-query">Search the project archive</label>
   <div class="data-search__row">
     <input id="data-query" type="search" name="q" value="{{ query }}" placeholder="Try “financial proposal to IGAD” or World Bank" autocomplete="off">
-    <button class="btn" type="submit">Search</button>
+    <button class="btn" data-search-submit type="submit">Search</button>
   </div>
   <div class="data-filters">
     <label>Year
@@ -73,6 +74,10 @@
       </select>
     </label>
   </div>
+  <p id="data-search-loading" class="data-loading" role="status" aria-live="polite" hidden>
+    <span class="data-loading__indicator" aria-hidden="true"></span>
+    Searching the project archive…
+  </p>
 </form>
 
 {% if rows %}

@@ -326,7 +326,7 @@ def _manifest_matches(files: list[dict], manifest_rows: list[dict]) -> tuple[dic
                 or _fold(str(indexed[file_id].get("path", "")).rsplit("/", 1)[-1]) == wanted_folder
             )
         ]
-        if not candidates:
+        if not candidates and not wanted_folder:
             by_name = [
                 indexed[file_id]
                 for file_id in remaining
@@ -555,7 +555,9 @@ class GoogleDriveClient:
         refresh_token = os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN") or ""
         if not (client_id and client_secret and refresh_token):
             raise DriveError(
-                "Drive credentials are missing; set GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON or all three GOOGLE_DRIVE_OAUTH_* variables"
+                "Drive credentials are missing; set GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON or "
+                "GOOGLE_DRIVE_OAUTH_CLIENT_ID, GOOGLE_DRIVE_OAUTH_CLIENT_SECRET, and "
+                "GOOGLE_DRIVE_REFRESH_TOKEN"
             )
         token_key = "oauth:" + client_id
         with _TOKEN_LOCK:
@@ -704,6 +706,24 @@ class SupabaseDataStore:
         rows = result.data or []
         return rows[0] if rows else None
 
+    def existing_file_ids(self, file_ids: list[str]) -> set[str]:
+        """Return persisted Drive IDs in bounded queries after an import run."""
+        existing: set[str] = set()
+        for start in range(0, len(file_ids), 100):
+            batch = file_ids[start : start + 100]
+            result = (
+                self.client.table("data_library_documents")
+                .select("drive_file_id")
+                .in_("drive_file_id", batch)
+                .execute()
+            )
+            existing.update(
+                str(row["drive_file_id"])
+                for row in (result.data or [])
+                if row.get("drive_file_id")
+            )
+        return existing
+
     def search(self, **params) -> list[dict]:
         result = self.client.rpc("data_library_search", params).execute()
         return result.data or []
@@ -784,6 +804,26 @@ def import_drive_folder(drive, store, folder_id: str, *, manifest_name: str = "m
         except Exception as exc:
             failed.append({"path": path, "reason": f"database upsert failed ({type(exc).__name__})"})
 
+    expected_file_ids = sorted({str(item.get("id") or "") for item in document_files if item.get("id")})
+    paths_by_id = {str(item.get("id") or ""): str(item.get("path") or item.get("name") or "") for item in document_files}
+    missing_from_database: list[str] = []
+    database_error = ""
+    database_ids: set[str] = set()
+    missing_id_files = [item for item in document_files if not item.get("id")]
+    try:
+        database_ids = store.existing_file_ids(expected_file_ids)
+        missing_from_database = [
+            paths_by_id[file_id]
+            for file_id in expected_file_ids
+            if file_id not in database_ids
+        ]
+        missing_from_database.extend(
+            str(item.get("path") or item.get("name") or "file without Drive ID")
+            for item in missing_id_files
+        )
+    except Exception as exc:
+        database_error = f"database verification failed ({type(exc).__name__})"
+
     return {
         "found": len(document_files),
         "imported": imported,
@@ -795,6 +835,10 @@ def import_drive_folder(drive, store, folder_id: str, *, manifest_name: str = "m
         "manifest_error": manifest_error,
         "missing_manifest_files": missing_manifest,
         "missing_from_manifest": missing_from_manifest,
+        "database_verified": len(database_ids.intersection(expected_file_ids)),
+        "database_expected": len(document_files),
+        "missing_from_database": missing_from_database,
+        "database_error": database_error,
         "listing_count": len(listing),
     }
 

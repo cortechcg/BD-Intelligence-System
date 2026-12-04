@@ -1839,8 +1839,8 @@ def data_library_page(request: Request):
         }
         available = False
         unavailable_reason = (
-            "The data catalogue is not available yet. Apply "
-            "supabase_migration_data_library.sql and configure Drive access."
+            "Check that supabase_migration_data_library.sql is applied to the dashboard database "
+            "and that its Supabase service credentials are configured, then reload."
         )
 
     params = {

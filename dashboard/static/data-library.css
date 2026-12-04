@@ -4,6 +4,11 @@
 .data-search { margin: var(--sp5) 0 var(--sp7); padding: var(--sp5); background: var(--surface); border: 1px solid var(--line); border-top: 2px solid var(--ink); }
 .data-search__query { display: block; margin-bottom: var(--sp2); font-weight: 600; }
 .data-search__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp3); }
+.data-search [data-search-submit]:disabled { cursor: wait; opacity: .7; }
+.data-loading { display: flex; align-items: center; gap: var(--sp2); margin-top: var(--sp3); color: var(--ink-2); font-size: var(--t13); }
+.data-loading[hidden] { display: none; }
+.data-loading__indicator { width: 15px; height: 15px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: data-loading-spin .8s linear infinite; }
+@keyframes data-loading-spin { to { transform: rotate(360deg); } }
 .data-search input[type="search"], .data-filters select { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid var(--line-input); border-radius: var(--r-ctl, 4px); background: var(--ground); color: var(--ink); font: inherit; }
 .data-search input:focus-visible, .data-filters select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .data-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp3); margin-top: var(--sp4); }
@@ -43,3 +48,4 @@
   .data-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 420px) { .data-filters { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .data-loading__indicator { animation: none; } }

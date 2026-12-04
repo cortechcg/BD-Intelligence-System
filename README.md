@@ -158,11 +158,16 @@ source identifiers on discovery rows. See
 automatically.
 
 For the Drive-backed Data page, apply `supabase_migration_data_library.sql`,
-configure a read-only Drive credential in the environment, then run
-`python -m dashboard.import_drive_library`. The importer reconciles the whole
-Drive listing with `manifest_by_project.csv`, reports failures, and never writes
-document bytes to disk. See [`docs/DATA_LIBRARY.md`](docs/DATA_LIBRARY.md) for
-credential setup and the restricted-file rules.
+configure a read-only Drive credential in the `cortech-bd-dashboard` container,
+then run `python -m dashboard.import_drive_library` there. Set
+`GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON`, or set all three
+`GOOGLE_DRIVE_OAUTH_CLIENT_ID`, `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET`, and
+`GOOGLE_DRIVE_REFRESH_TOKEN`; the OAuth credential must include the
+`drive.readonly` scope. The importer also needs the dashboard's existing
+`SUPABASE_URL` and `SUPABASE_SERVICE_KEY`. The importer reconciles the full Drive
+listing against `manifest_by_project.csv` and persisted database rows, and never
+writes document bytes to disk. See [`docs/DATA_LIBRARY.md`](docs/DATA_LIBRARY.md)
+for credential setup and the restricted-file rules.
 
 ```bash
 python main.py --once

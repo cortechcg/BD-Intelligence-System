@@ -18,14 +18,22 @@ Only Drive metadata, `drive_file_id`, and up to
 3. Apply `supabase_migration_data_library.sql` to the same Supabase database as
    the dashboard. It creates the metadata table, full-text index, and private
    search RPCs. Only the server-side Supabase service role may call them.
-4. Set the Drive variables in the dashboard environment and run:
+4. Set the variables below in the `cortech-bd-dashboard` container environment
+   and run:
 
    ```bash
    python -m dashboard.import_drive_library
    ```
 
-   Set `GOOGLE_DRIVE_FOLDER_ID` only when importing a different folder. The
-   command is idempotent on Drive file ID and can be rerun after a failed file
+   The importer also uses the dashboard's existing `SUPABASE_URL` and
+   `SUPABASE_SERVICE_KEY`. Use either `GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON`, or
+   all three `GOOGLE_DRIVE_OAUTH_CLIENT_ID`,
+   `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET`, and `GOOGLE_DRIVE_REFRESH_TOKEN`.
+   `GOOGLE_DRIVE_FOLDER_ID` is optional and defaults to the Cortech folder;
+   `DATA_LIBRARY_RESTRICTED_ADMIN_EMAILS` is optional and defaults to no
+   restricted-file access.
+
+   The command is idempotent on Drive file ID and can be rerun after a failed file
    is repaired or a credential is corrected. It prints `Found`, `Imported`,
    and `Failed` counts. A nonzero exit means there are file errors or a mismatch
    between Drive and the manifest; the output names every unmatched path and
@@ -74,11 +82,13 @@ access tokens. Never put any of these values in source control or an issue.
 The importer lists the entire folder tree through Drive API pagination, then
 compares every non-folder file (except the root manifest itself) with the rows
 in `manifest_by_project.csv`, using project folder and filename. It still
-processes every Drive file if there is a mismatch, then exits nonzero and lists
-manifest entries missing from Drive and Drive files missing from the manifest.
-This ensures the comparison cannot silently skip a file. Check that `Found`
-matches both the manifest row count and the number of Drive files excluding the
-manifest before treating an import as complete.
+processes every Drive file if there is a mismatch, then checks that every Drive
+file ID exists in the database. It exits nonzero and lists manifest entries
+missing from Drive, Drive files missing from the manifest, and Drive files
+missing from the database. This ensures the comparison cannot silently skip a
+file. A complete import requires `Found`, manifest rows, listed file count
+excluding the manifest, and verified database IDs to agree, with zero failures
+and zero missing paths.
 
 Supported text extraction includes PDF, DOCX, XLSX, PPTX, and text-like files.
 Text is capped at `MAX_EXTRACTED_TEXT_CHARS`. Other formats, damaged files,

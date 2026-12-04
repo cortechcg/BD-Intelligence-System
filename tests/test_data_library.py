@@ -105,6 +105,9 @@ class FakeStore:
     def get(self, file_id):
         return self.rows.get(file_id)
 
+    def existing_file_ids(self, file_ids):
+        return {file_id for file_id in file_ids if file_id in self.rows}
+
     def filters(self, include_restricted):
         rows = [row for row in self.rows.values() if include_restricted or not row.get("restricted")]
         return {
@@ -241,6 +244,9 @@ def test_importer_is_idempotent_reconciles_manifest_and_keeps_restricted_files_m
     assert first["manifest_rows"] == first["found"]
     assert first["missing_manifest_files"] == []
     assert first["missing_from_manifest"] == []
+    assert first["database_verified"] == first["database_expected"] == 3
+    assert first["missing_from_database"] == []
+    assert first["database_error"] == ""
     assert first["restricted"] == 1
     assert first["metadata_rows_written"] == 3
     assert second["metadata_rows_written"] == 3
@@ -300,6 +306,100 @@ def test_manifest_mismatches_are_listed_while_all_drive_files_are_still_imported
     assert report["missing_from_manifest"] == []
 
 
+def test_manifest_folder_mismatch_is_not_hidden_by_a_unique_filename():
+    drive = FakeDrive(
+        _listing(),
+        {
+            "manifest": _manifest([
+                {**_manifest_rows()[0], "project_folder": "Wrong folder"},
+                *_manifest_rows()[1:],
+            ]),
+            "igad": b"IGAD technical proposal.",
+            "third": b"Financial proposal.",
+            "bank": b"not fetched",
+        },
+    )
+    report = data_library.import_drive_folder(drive, FakeStore(), "root")
+    assert report["missing_manifest_files"] == ["Wrong folder/IGAD_Technical_Proposal.txt"]
+    assert "Root/IGAD/IGAD_Technical_Proposal.txt" in report["missing_from_manifest"]
+
+
+def test_import_reconciles_every_drive_id_against_database_rows():
+    class MissingThirdFileStore(FakeStore):
+        def existing_file_ids(self, file_ids):
+            return super().existing_file_ids(file_ids) - {"third"}
+
+    drive = FakeDrive(
+        _listing(),
+        {
+            "manifest": _manifest(_manifest_rows()),
+            "igad": b"IGAD technical proposal.",
+            "third": b"Financial proposal.",
+            "bank": b"not fetched",
+        },
+    )
+    report = data_library.import_drive_folder(drive, MissingThirdFileStore(), "root")
+    assert report["database_verified"] == 2
+    assert report["database_expected"] == 3
+    assert report["missing_from_database"] == ["Root/Tenders/015 CHIP financial proposal.txt"]
+    assert report["database_error"] == ""
+
+
+def test_database_verification_error_fails_reconciliation():
+    class BrokenVerificationStore(FakeStore):
+        def existing_file_ids(self, _file_ids):
+            raise RuntimeError("private database detail")
+
+    drive = FakeDrive(
+        _listing(),
+        {
+            "manifest": _manifest(_manifest_rows()),
+            "igad": b"IGAD technical proposal.",
+            "third": b"Financial proposal.",
+            "bank": b"not fetched",
+        },
+    )
+    report = data_library.import_drive_folder(drive, BrokenVerificationStore(), "root")
+    assert report["database_error"] == "database verification failed (RuntimeError)"
+    assert report["database_verified"] == 0
+
+
+def test_supabase_database_id_verification_uses_bounded_batches():
+    class Query:
+        def __init__(self, rows, calls):
+            self.rows = rows
+            self.calls = calls
+            self.ids = []
+
+        def select(self, _columns):
+            return self
+
+        def in_(self, column, values):
+            assert column == "drive_file_id"
+            self.ids = values
+            self.calls.append(list(values))
+            return self
+
+        def execute(self):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(data=[{"drive_file_id": file_id} for file_id in self.ids if file_id in self.rows])
+
+    class Client:
+        def __init__(self, rows):
+            self.rows = rows
+            self.calls = []
+
+        def table(self, _name):
+            return Query(self.rows, self.calls)
+
+    ids = [f"file-{index}" for index in range(235)]
+    client = Client(set(ids))
+    existing = data_library.SupabaseDataStore(client).existing_file_ids(ids)
+    assert existing == set(ids)
+    assert [len(batch) for batch in client.calls] == [100, 100, 35]
+
+
 def test_import_command_prints_found_imported_and_failed_counts(monkeypatch, capsys):
     import dashboard.import_drive_library as command
 
@@ -329,6 +429,10 @@ def test_import_command_prints_found_imported_and_failed_counts(monkeypatch, cap
         "manifest_error": "",
         "missing_manifest_files": [],
         "missing_from_manifest": [],
+        "database_verified": 478,
+        "database_expected": 478,
+        "missing_from_database": [],
+        "database_error": "",
         "listing_count": 479,
     })
 
@@ -337,7 +441,67 @@ def test_import_command_prints_found_imported_and_failed_counts(monkeypatch, cap
     assert "Found: 478" in output
     assert "Imported: 478" in output
     assert "Failed: 0" in output
+    assert "Database IDs verified: 478 of 478" in output
     assert "test-service-key" not in output
+
+
+def test_import_command_fails_and_lists_drive_files_missing_from_database(monkeypatch, capsys):
+    import dashboard.import_drive_library as command
+
+    drive = FakeDrive(_listing(), {"manifest": _manifest(_manifest_rows())})
+    monkeypatch.setattr(command, "create_drive_client", lambda: drive)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "test-service-key")
+    import supabase
+
+    monkeypatch.setattr(supabase, "create_client", lambda *_args: object())
+    monkeypatch.setattr(command, "import_drive_folder", lambda _drive, _store, _folder: {
+        "found": 3,
+        "imported": 3,
+        "failed": 0,
+        "failed_files": [],
+        "metadata_rows_written": 3,
+        "restricted": 1,
+        "manifest_rows": 3,
+        "manifest_error": "",
+        "missing_manifest_files": [],
+        "missing_from_manifest": [],
+        "database_verified": 2,
+        "database_expected": 3,
+        "missing_from_database": ["Root/IGAD/missing.docx"],
+        "database_error": "",
+        "listing_count": 4,
+    })
+
+    assert command.main([]) == 1
+    output = capsys.readouterr().out
+    assert "Database IDs verified: 2 of 3" in output
+    assert "Missing from database (Drive file): Root/IGAD/missing.docx" in output
+
+
+def test_data_page_renders_an_accessible_error_when_search_storage_is_unavailable(data_client, monkeypatch):
+    _sign_in(data_client)
+
+    class BrokenStore:
+        def search(self, **_params):
+            raise RuntimeError("private database detail")
+
+    monkeypatch.setattr(app_module, "_data_store", lambda: BrokenStore())
+    response = data_client.get("/data")
+    assert response.status_code == 200
+    assert 'role="alert"' in response.text
+    assert "The data catalogue could not be loaded" in response.text
+    assert "private database detail" not in response.text
+
+
+def test_data_page_includes_submit_loading_state_and_progressive_script(data_client, monkeypatch):
+    _sign_in(data_client)
+    monkeypatch.setattr(app_module, "_data_store", lambda: FakeStore())
+    response = data_client.get("/data")
+    assert response.status_code == 200
+    assert 'id="data-search-loading"' in response.text
+    assert 'role="status" aria-live="polite" hidden' in response.text
+    assert "data-library.js" in response.text
 
 
 def test_google_drive_client_requests_readonly_scope_walks_pages_and_reads_streams(monkeypatch):
