@@ -106,3 +106,20 @@ def test_discovery_scheduler_migration_has_singleton_crash_recovery_and_truthful
     assert "candidate_count_total" in lower and "stored_count_total" in lower
     assert "enable row level security" in lower
     assert "grant execute" in lower and "service_role" in lower
+
+
+def test_drive_data_library_migration_is_private_additive_and_uses_postgres_fts():
+    sql = _sql("supabase_migration_data_library.sql")
+    lower = sql.lower()
+    assert "create table if not exists public.data_library_documents" in lower
+    assert "drive_file_id text primary key" in lower
+    assert "generated always as" in lower and "tsvector" in lower
+    assert "using gin (search_vector)" in lower
+    assert "websearch_to_tsquery('simple'::regconfig, p_query)" in lower
+    assert "ts_headline" in lower
+    assert "p_include_restricted or d.restricted is false" in lower
+    assert "data_library_filter_options" in lower
+    assert "revoke all" in lower and "grant execute" in lower and "service_role" in lower
+    executable = "\n".join(line for line in sql.splitlines() if not line.strip().startswith("--"))
+    for token in ("DROP TABLE", "DELETE FROM", "TRUNCATE", "UPDATE "):
+        assert token not in executable

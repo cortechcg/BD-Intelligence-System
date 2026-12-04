@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Data · Cortech BD{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ static_base }}/data-library.css?v={{ static_v }}">{% endblock %}
+
+{% block content %}
+<section class="view-head data-head">
+  <div class="view-head__main">
+    <p class="eyebrow">Data library</p>
+    <h1 id="data-title">Past work, ready to find</h1>
+    <p class="view-head__lead">Search project documents by title, filename, client, project, or text inside the file.</p>
+  </div>
+  <div class="view-head__aside data-count" aria-live="polite">
+    <strong>{{ total }}</strong><span>documents</span>
+  </div>
+</section>
+
+{% if not available %}
+<section class="panel data-unavailable" role="status">
+  <h2>The data catalogue is not ready</h2>
+  <p>{{ unavailable_reason }}</p>
+</section>
+{% else %}
+<form class="data-search" method="get" action="/data" role="search" aria-labelledby="data-title">
+  <label class="data-search__query" for="data-query">Search the project archive</label>
+  <div class="data-search__row">
+    <input id="data-query" type="search" name="q" value="{{ query }}" placeholder="Try “financial proposal to IGAD” or World Bank" autocomplete="off">
+    <button class="btn" type="submit">Search</button>
+  </div>
+  <div class="data-filters">
+    <label>Year
+      <select name="year">
+        <option value="">Any year</option>
+        {% for year in options.get("years", []) %}
+        <option value="{{ year }}"{% if year_filter == year|string %} selected{% endif %}>{{ year }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Client
+      <select name="client">
+        <option value="">Any client</option>
+        {% for name in options.get("clients", []) %}
+        <option value="{{ name }}"{% if client_filter == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Document type
+      <select name="type">
+        <option value="">Any type</option>
+        {% for kind in options.get("document_types", []) %}
+        <option value="{{ kind }}"{% if type_filter == kind %} selected{% endif %}>{{ {
+          "technical_proposal": "Technical proposal",
+          "financial_proposal": "Financial proposal",
+          "contract": "Contract",
+          "certificate_of_completion": "Certificate of completion",
+          "other": "Other"
+        }.get(kind, kind|replace("_", " ")|title) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Outcome / status
+      <select name="outcome">
+        <option value="">Any outcome</option>
+        {% for status in options.get("outcomes", []) %}
+        <option value="{{ status }}"{% if outcome_filter == status %} selected{% endif %}>{{ status|title }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Third-party
+      <select name="third_party">
+        <option value="">All documents</option>
+        <option value="yes"{% if third_party_filter == "yes" %} selected{% endif %}>Third-party</option>
+        <option value="no"{% if third_party_filter == "no" %} selected{% endif %}>Cortech work</option>
+      </select>
+    </label>
+  </div>
+</form>
+
+{% if rows %}
+<section class="data-results" aria-label="Search results">
+  {% for row in rows %}
+  <article class="data-card">
+    <div class="data-card__main">
+      <div class="data-card__flags">
+        {% if row.third_party %}<span class="data-tag data-tag--third">Third-party</span>{% endif %}
+        {% if row.restricted %}<span class="data-tag data-tag--restricted">Restricted</span>{% endif %}
+        <span class="data-card__filename">{{ row.filename }}</span>
+      </div>
+      <h2>{{ row.title or row.filename }}</h2>
+      {% if row.snippet %}<p class="data-card__snippet">{{ row.snippet }}</p>{% endif %}
+      <dl class="data-details">
+        <div><dt>Type</dt><dd>{{ {
+          "technical_proposal": "Technical proposal",
+          "financial_proposal": "Financial proposal",
+          "contract": "Contract",
+          "certificate_of_completion": "Certificate of completion",
+          "other": "Other"
+        }.get(row.document_type, row.document_type|replace("_", " ")|title) }}</dd></div>
+        <div><dt>Client</dt><dd>{{ row.client or "Unknown" }}</dd></div>
+        <div><dt>Project</dt><dd>{{ row.project or "Unknown" }}</dd></div>
+        <div><dt>Date written</dt><dd>{{ row.date_written or "Unknown" }}</dd></div>
+        <div><dt>Outcome / status</dt><dd>{{ (row.outcome_status or "unknown")|title }}</dd></div>
+        <div><dt>File type</dt><dd>{{ (row.file_extension or "file")|upper }}</dd></div>
+      </dl>
+    </div>
+    <div class="data-card__action">
+      <a class="btn data-download" href="/api/data/{{ row.drive_file_id }}/download" aria-label="Download {{ row.filename }}">Download</a>
+    </div>
+  </article>
+  {% endfor %}
+</section>
+
+{% if page_count > 1 %}
+<nav class="data-pages" aria-label="Search result pages">
+  {% if page > 1 %}<a class="btn btn--quiet" href="{{ prev_url }}" rel="prev">Previous</a>{% else %}<span></span>{% endif %}
+  <span>Page {{ page }}{% if page_count %} of {{ page_count }}{% endif %}</span>
+  {% if page < page_count %}<a class="btn btn--quiet" href="{{ next_url }}" rel="next">Next</a>{% else %}<span></span>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<section class="data-empty">
+  <h2>No documents match these filters</h2>
+  <p>Try a different word or remove one of the filters.</p>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

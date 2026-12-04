@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import (
@@ -26,7 +26,9 @@ from fastapi.responses import (
     PlainTextResponse,
     RedirectResponse,
     Response,
+    StreamingResponse,
 )
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from loguru import logger
@@ -93,6 +95,7 @@ def _static_version() -> str:
         HERE / "static" / "design-system.css",
         HERE / "static" / "theme.css",
         HERE / "static" / "live-tenders.js",
+        HERE / "static" / "data-library.css",
     ]
     try:
         return format(int(max(asset.stat().st_mtime for asset in assets)), "x")
@@ -193,6 +196,7 @@ def _base_context(request: Request, view: str) -> dict:
         "url_queue": "/",
         "url_portfolio": "/portfolio",
         "url_library": "/library",
+        "url_data": "/data",
         "url_sources": "/sources",
         "url_live_tenders": "/live-tenders",
         "url_track_record": "/track-record",
@@ -1765,3 +1769,180 @@ def library_file(document_id: str, session: dict = Depends(require_session)):
     if not url:
         raise HTTPException(status_code=404, detail="the original could not be signed")
     return RedirectResponse(url, status_code=302)
+
+
+# ── Drive data library ─────────────────────────────────────────────────────
+
+def _data_store():
+    from dashboard.data_library import SupabaseDataStore
+
+    return SupabaseDataStore(_library_client())
+
+
+def _data_query_context(request: Request) -> dict:
+    from dashboard import data_library
+
+    params = request.query_params
+    query = str(params.get("q") or "")[:500]
+    year = str(params.get("year") or "")
+    client_name = str(params.get("client") or "")
+    document_type = str(params.get("type") or "")
+    outcome = str(params.get("outcome") or "")
+    third_party = str(params.get("third_party") or "")
+    try:
+        page = max(1, int(params.get("page") or 1))
+    except ValueError:
+        page = 1
+    return {
+        "query": query,
+        "year_filter": year,
+        "client_filter": client_name,
+        "type_filter": document_type,
+        "outcome_filter": outcome,
+        "third_party_filter": third_party,
+        "page": page,
+        "include_restricted": (current_session(request) or {}).get("email", "").strip().lower()
+        in data_library.restricted_allowlist(),
+    }
+
+
+@app.get("/data", response_class=HTMLResponse)
+def data_library_page(request: Request):
+    from dashboard import data_library
+
+    ctx = _base_context(request, "data")
+    ctx["poll_ms"] = 0
+    filters = _data_query_context(request)
+    try:
+        result = data_library.search_documents(
+            _data_store(),
+            query=filters["query"],
+            year=filters["year_filter"],
+            client=filters["client_filter"],
+            document_type=filters["type_filter"],
+            outcome=filters["outcome_filter"],
+            third_party=filters["third_party_filter"],
+            page=filters["page"],
+            include_restricted=filters["include_restricted"],
+        )
+        available = True
+        unavailable_reason = ""
+    except Exception as exc:
+        logger.warning(f"data library unavailable ({type(exc).__name__})")
+        result = {
+            "rows": [],
+            "total": 0,
+            "page": filters["page"],
+            "page_size": data_library.PAGE_SIZE,
+            "page_count": 0,
+            "filters": {},
+        }
+        available = False
+        unavailable_reason = (
+            "The data catalogue is not available yet. Apply "
+            "supabase_migration_data_library.sql and configure Drive access."
+        )
+
+    params = {
+        "q": filters["query"],
+        "year": filters["year_filter"],
+        "client": filters["client_filter"],
+        "type": filters["type_filter"],
+        "outcome": filters["outcome_filter"],
+        "third_party": filters["third_party_filter"],
+    }
+
+    def page_url(number: int) -> str:
+        query_args = {key: value for key, value in params.items() if value}
+        query_args["page"] = number
+        return "/data?" + urlencode(query_args)
+
+    ctx.update({
+        **filters,
+        "rows": result["rows"],
+        "total": result["total"],
+        "page_count": result["page_count"],
+        "options": result["filters"],
+        "available": available,
+        "unavailable_reason": unavailable_reason,
+        "prev_url": page_url(max(1, result["page"] - 1)),
+        "next_url": page_url(result["page"] + 1),
+    })
+    return templates.TemplateResponse(request, "data_library.html", ctx)
+
+
+@app.get("/api/data")
+def api_data_library(request: Request, session: dict = Depends(require_session)):
+    from dashboard import data_library
+
+    filters = _data_query_context(request)
+    result = data_library.search_documents(
+        _data_store(),
+        query=filters["query"],
+        year=filters["year_filter"],
+        client=filters["client_filter"],
+        document_type=filters["type_filter"],
+        outcome=filters["outcome_filter"],
+        third_party=filters["third_party_filter"],
+        page=filters["page"],
+        include_restricted=filters["include_restricted"],
+    )
+    return JSONResponse(
+        {
+            "documents": result["rows"],
+            "total": result["total"],
+            "page": result["page"],
+            "page_count": result["page_count"],
+        },
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@app.get("/api/data/{drive_file_id}/download")
+def download_data_document(drive_file_id: str, session: dict = Depends(require_session)):
+    from dashboard import data_library
+
+    try:
+        store = _data_store()
+        descriptor = data_library.download_descriptor(
+            store, drive_file_id, str(session.get("email") or "")
+        )
+    except Exception as exc:
+        logger.warning(f"data library download lookup failed ({type(exc).__name__})")
+        raise HTTPException(status_code=503, detail="The data catalogue is temporarily unavailable") from exc
+    if not descriptor:
+        # Hide restricted file existence from non-allowlisted users.
+        raise HTTPException(status_code=404, detail="no such document")
+
+    drive = None
+    stream = None
+    try:
+        drive = data_library.create_drive_client()
+        stream = drive.open_download(
+            drive_file_id,
+            export_mime_type=descriptor["export_mime_type"],
+        )
+    except Exception as exc:
+        if drive:
+            drive.close()
+        logger.warning(f"data library Drive download failed ({type(exc).__name__})")
+        raise HTTPException(status_code=502, detail="The original file could not be downloaded from Drive") from exc
+
+    filename = quote(descriptor["filename"], safe="")
+
+    def close_stream():
+        try:
+            stream.close()
+        finally:
+            drive.close()
+
+    return StreamingResponse(
+        stream.iter_bytes(),
+        media_type=descriptor["download_mime_type"],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+        background=BackgroundTask(close_stream),
+    )
