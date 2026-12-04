@@ -51,12 +51,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Drive files listed: {report['listing_count']}")
     print(f"Manifest rows: {report['manifest_rows']}")
     print(f"Metadata rows written: {report['metadata_rows_written']}")
+    print(f"Database IDs verified: {report['database_verified']} of {report['database_expected']}")
     if report["manifest_error"]:
         print(f"Manifest error: {report['manifest_error']}")
+    if report["database_error"]:
+        print(f"Database verification error: {report['database_error']}")
     for path in report["missing_manifest_files"]:
         print(f"Missing from Drive (manifest entry): {path}")
     for path in report["missing_from_manifest"]:
         print(f"Missing from manifest (Drive file): {path}")
+    for path in report["missing_from_database"]:
+        print(f"Missing from database (Drive file): {path}")
     for item in report["failed_files"]:
         print(f"Failed file: {item['path']} — {item['reason']}")
 
@@ -64,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
         report["manifest_error"]
         or report["missing_manifest_files"]
         or report["missing_from_manifest"]
+        or report["database_error"]
+        or report["missing_from_database"]
+        or report["database_verified"] != report["database_expected"]
         or report["manifest_rows"] != report["found"]
         or report["listing_count"] != report["found"] + 1
     )
