@@ -157,6 +157,13 @@ source identifiers on discovery rows. See
 [`docs/PROCUREMENT_SOURCES.md`](docs/PROCUREMENT_SOURCES.md). It is not applied
 automatically.
 
+For the Drive-backed Data page, apply `supabase_migration_data_library.sql`,
+configure a read-only Drive credential in the environment, then run
+`python -m dashboard.import_drive_library`. The importer reconciles the whole
+Drive listing with `manifest_by_project.csv`, reports failures, and never writes
+document bytes to disk. See [`docs/DATA_LIBRARY.md`](docs/DATA_LIBRARY.md) for
+credential setup and the restricted-file rules.
+
 ```bash
 python main.py --once
 ```
@@ -172,6 +179,7 @@ Watch the output. A clean run should show discovery, filtering, and (if anything
 | `ANTHROPIC_API_KEY` | platform.claude.com → API keys — analysis, scoring, and proposal drafting |
 | `OPENAI_API_KEY` | platform.openai.com → API Keys — used for embeddings only |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` | Supabase project → Settings → API. **Use the service role key**, not the anon key — this is server-side code, not a browser client. Consultants, rate cards, logs, and opportunity status live here. |
+| `GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON` or `GOOGLE_DRIVE_OAUTH_CLIENT_ID` / `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET` / `GOOGLE_DRIVE_REFRESH_TOKEN` | Read-only access for the Data page and importer. Configure either the service-account JSON or all three OAuth values with the `drive.readonly` scope. See [`docs/DATA_LIBRARY.md`](docs/DATA_LIBRARY.md). |
 | `GMAIL_ADDRESS` / `GMAIL_APP_PASSWORD` | Google Account → Security → 2-Step Verification → App Passwords. **Not your real Gmail password** — this won't work with one. |
 | `RESEND_API_KEY` / `EMAIL_SENDER` | resend.com → API Keys, and a verified sending domain/address. Listed in `.env.example`. |
 | `IMAP_HOST` / `IMAP_PORT` / `IMAP_USERNAME` / `IMAP_PASSWORD` | Whatever mail provider hosts the inbox receiving the ICA newsletter — likely different credentials than `GMAIL_ADDRESS` above, do not assume they're interchangeable |
