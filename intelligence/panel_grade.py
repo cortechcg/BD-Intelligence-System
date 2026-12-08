@@ -36,6 +36,11 @@ _TOR_CHARS = 100_000
 _SECTION_CHARS = 6_000
 _DRAFT_CHARS = 60_000
 
+
+def _format_score(value) -> str:
+    number = float(value)
+    return str(int(number)) if number.is_integer() else f"{number:.1f}"
+
 _NOT_PROSE = {
     "submission_type", "lightweight", "lightweight_reason", "quality_score",
     "claim_grounding", "tender_brief", "win_strategy", "document_lock",
@@ -205,9 +210,12 @@ _SECTION_ROLES = (
 )
 
 
-def _mapped_section(item: str, prose: dict[str, str], headings: dict[str, str]) -> str:
+def _mapped_section(item: str, prose: dict[str, str], headings: dict[str, str], owners: dict | None = None) -> str:
     """The chapter that should answer this requirement, from its heading or key."""
     terms = set(_sig_words(item))
+    owner = (owners or {}).get(item)
+    if owner in prose:
+        return owner
     best_key, best_hits = "", 0
     for key in prose:
         label = f"{headings.get(key, '')} {key.replace('_', ' ')}"
@@ -312,14 +320,55 @@ def _stage_label(submission_type: str) -> str:
 
 
 def _complete_json(stage: str, system: str, user: str, max_tokens: int) -> dict:
-    response = complete(
-        model=CLAUDE_MODEL,
-        max_tokens=max_tokens,
-        stage=stage,
-        system=system,
-        messages=[{"role": "user", "content": user}],
-    )
-    return loads_json_object(get_text(response))
+    prompt = user
+    response = None
+    for attempt in range(2):
+        response = complete(
+            model=CLAUDE_MODEL,
+            max_tokens=max_tokens,
+            stage=stage,
+            system=system,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        raw = get_text(response)
+        try:
+            if _stop_reason(response) == "max_tokens":
+                raise ValueError("JSON response was truncated at max_tokens")
+            return loads_json_object(raw)
+        except Exception:
+            if attempt == 0:
+                prompt = user + "\n\nReturn compact JSON only: short strings, at most 40 requirements, no prose. Ensure all JSON brackets are closed."
+                continue
+            repaired = _repair_truncated_json(raw)
+            if repaired is not None:
+                return repaired
+            raise
+
+
+def _stop_reason(response) -> str:
+    reason = getattr(response, "stop_reason", None)
+    if reason:
+        return str(reason)
+    return str(getattr(getattr(response, "response", None), "stop_reason", "") or "")
+
+
+def _repair_truncated_json(raw: str) -> dict | None:
+    """Close a useful partial object after dropping its incomplete tail."""
+    text = str(raw or "").strip()
+    start = text.find("{")
+    if start < 0:
+        return None
+    text = text[start:]
+    # Keep the longest parseable prefix ending at a complete array item/object.
+    for end in range(len(text), 0, -1):
+        prefix = text[:end].rstrip().rstrip(",")
+        for suffix in ("}", "]}", "]]}", "]}]}"):
+            try:
+                result = loads_json_object(prefix + suffix)
+                return result
+            except Exception:
+                pass
+    return None
 
 
 def _criteria_rows(raw_list, tor_norm: str) -> list[dict]:
@@ -602,6 +651,8 @@ def assemble_grade(
     submission_type = submission_type or str(sections.get("submission_type") or "FULL_PROPOSAL")
     prose = _prose(sections)
     headings = _headings(sections)
+    tor_breakdown = sections.get("tor_breakdown") if isinstance(sections.get("tor_breakdown"), dict) else {}
+    criterion_owners = tor_breakdown.get("criterion_owners") or {}
     draft_norm = _squash("\n".join(prose.values()))
     criteria_in = requirements.get("evaluation_criteria") or []
     origin = requirements.get("origin") or "none"
@@ -661,7 +712,7 @@ def assemble_grade(
         score = max(0.0, min(100.0, float(score)))
         evidence = _clean(model.get("evidence"), 220)
         # Ignore the model's chapter. Score the chapter that should answer this.
-        section_key = _mapped_section(row["criterion"], prose, headings)
+        section_key = _mapped_section(row["criterion"], prose, headings, criterion_owners)
         section_text = prose.get(section_key, "")
         target_norm = _squash(section_text)
         if not section_key:
@@ -974,7 +1025,7 @@ def _headline(
     gap_count: int = 0,
     mention_note: bool = False,
 ) -> str:
-    text = f"Panel grade {score:g}/100 (bar {QUALITY_BAR:g}) — {status}."
+    text = f"Panel grade {_format_score(score)}/100 (bar {QUALITY_BAR:g}) — {status}."
     if cap_reason:
         text += f" Score capped at {MANDATORY_CAP:g} because {cap_reason}."
     if gap_count:
@@ -1072,14 +1123,14 @@ def grade_draft(
             "panel_grade_extract",
             _EXTRACT_SYSTEM,
             _extract_prompt(tor, submission_type),
-            4096,
+            12000,
         )
         requirements = ground_requirements(extracted, tor, analysis)
         scored = _complete_json(
             "panel_grade_score",
             _SCORE_SYSTEM,
             _score_prompt(requirements, sections, submission_type),
-            6000,
+            10000,
         )
     except SpendCapError:
         raise
@@ -1122,13 +1173,13 @@ def format_panel_report(grade: dict | None) -> str:
     grade = grade if isinstance(grade, dict) else {}
     score = grade.get("score")
     headline = grade.get("headline") or (
-        f"Panel grade {score:g}/100 — {grade.get('status') or 'BLOCKED'}."
+        f"Panel grade {_format_score(score)}/100 — {grade.get('status') or 'BLOCKED'}."
         if isinstance(score, (int, float)) and not isinstance(score, bool)
         else "Grade error - not scored"
     )
     if isinstance(score, (int, float)) and not isinstance(score, bool):
         word = "READY FOR REVIEW" if str(grade.get("status") or "") == READY else "BLOCKED"
-        verdict = f"{word} panel {int(round(float(score)))}/100"
+        verdict = f"{word} panel {_format_score(score)}/100"
     else:
         verdict = "BLOCKED panel Grade error - not scored"
     lines = [verdict, headline, ""]
@@ -1160,7 +1211,7 @@ def format_panel_report(grade: dict | None) -> str:
         if not isinstance(row, dict):
             continue
         mark = row.get("score")
-        shown = f"{mark}/100" if isinstance(mark, (int, float)) and not isinstance(mark, bool) else "Grade error - not scored"
+        shown = f"{_format_score(mark)}/100" if isinstance(mark, (int, float)) and not isinstance(mark, bool) else "Grade error - not scored"
         lines.append(f"{row.get('heading') or row.get('key')} — {shown}")
         if row.get("meets"):
             lines.append("Meets: " + "; ".join(row["meets"]))
@@ -1179,7 +1230,7 @@ def format_panel_report(grade: dict | None) -> str:
         if isinstance(row.get("weight"), (int, float)) and not isinstance(row.get("weight"), bool):
             weight = f"weight {row['weight']:g} — "
         value = row.get("score")
-        shown = f"{value:g}/100" if isinstance(value, (int, float)) and not isinstance(value, bool) else "Grade error - not scored"
+        shown = f"{_format_score(value)}/100" if isinstance(value, (int, float)) and not isinstance(value, bool) else "Grade error - not scored"
         where = row.get("section") or "no assigned section"
         lines.append(f"{row.get('criterion')} — section {where} — {weight}{shown} — {row.get('status')}")
         if row.get("gap"):

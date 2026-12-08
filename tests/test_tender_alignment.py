@@ -193,6 +193,21 @@ def test_outline_falls_back_when_only_envelope_name_is_listed():
     assert outline["sections"] == []
 
 
+def test_eoi_outline_appends_work_plan_unless_heading_already_present():
+    missing = tender_reader.plan_draft_outline(
+        {"prescribed_sections": ["Firm profile", "Relevant experience"]},
+        submission_type="EOI",
+    )
+    work = [item for item in missing["sections"] if item["key"] == "work_plan"]
+    assert len(work) == 1
+    assert work[0]["group_max_words"] == 400
+    present = tender_reader.plan_draft_outline(
+        {"prescribed_sections": ["Firm profile", "Project timeline"]},
+        submission_type="EOI",
+    )
+    assert len([item for item in present["sections"] if item["key"] == "work_plan"]) == 0
+
+
 def test_outline_uses_analyzer_sections_when_lock_is_empty():
     outline = tender_reader.plan_draft_outline(
         {},

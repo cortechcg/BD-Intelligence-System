@@ -5,6 +5,7 @@ from intelligence import proposal_writer
 def test_breakdown_eoi_default_and_page_limit():
     assert build_tor_breakdown({}, {}, "EOI")["length_limit_words"] == 4000
     assert build_tor_breakdown({"page_limit": "6 pages"}, {}, "FULL_PROPOSAL")["length_limit_words"] == 3000
+    assert build_tor_breakdown({"page_limit": "Maximum 10 pages"}, {}, "FULL_PROPOSAL")["length_limit_words"] == 5000
 
 
 def test_compliance_met_and_missing():
@@ -36,7 +37,7 @@ def test_criterion_only_counted_in_owning_section():
     assert next(row for row in right["items"] if row["kind"] == "evaluation_criterion")["status"] == "MET"
 
 
-def test_condense_rewrites_largest_sections_with_proportional_targets(monkeypatch):
+def test_condense_rewrites_all_prose_with_proportional_90_percent_targets(monkeypatch):
     sections = {
         "large": "word " * 100,
         "medium": "word " * 60,
@@ -50,7 +51,7 @@ def test_condense_rewrites_largest_sections_with_proportional_targets(monkeypatc
     def truncate_to_target(key, current, todo, analysis, system_blocks):
         instruction = todo["blockers"][0]["text"]
         import re
-        target = int(re.search(r"no more than (\d+) words", instruction).group(1))
+        target = int(re.search(r"hard maximum (\d+) words", instruction).group(1))
         rewritten.append((key, target))
         return "word " * target
 
@@ -62,8 +63,14 @@ def test_condense_rewrites_largest_sections_with_proportional_targets(monkeypatc
         [],
     )
 
-    assert [key for key, _target in rewritten] == ["large", "medium", "small"]
-    assert all(target < original for (_key, target), original in zip(rewritten, (100, 60, 20)))
-    assert len(rewritten) <= 5
-    assert result["work_plan"] == "word " * 80
+    assert [key for key, _target in rewritten] == ["large", "medium", "small", "work_plan"]
+    assert sum(target for _key, target in rewritten) == 135
     assert result["mandatory_forms"] == "word " * 50
+
+
+def test_breakdown_maps_criterion_names_to_actual_outline_keys():
+    breakdown = build_tor_breakdown({
+        "evaluation_criteria": [{"name": "Technical and managerial capability"}],
+        "sections": [{"key": "key_experts", "heading": "Resources in Staff"}],
+    }, {}, "EOI")
+    assert breakdown["criterion_owners"] == {"Technical and managerial capability": "key_experts"}

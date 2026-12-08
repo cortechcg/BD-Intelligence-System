@@ -30,9 +30,38 @@ def build_tor_breakdown(lock, analysis, submission_type):
     if limit is None:
         pages = numeric(page_limit)
         if pages:
+            # A ten-page technical proposal is a 5,000-word envelope.
             limit = pages * 500
     if limit is None and str(submission_type or "").upper() == "EOI":
         limit = 4000
+    sections = lock.get("submission_outline") or lock.get("sections") or analysis.get("submission_outline") or []
+    if not sections:
+        sections = analysis.get("prescribed_sections") or analysis.get("required_sections") or []
+    if isinstance(sections, dict):
+        sections = sections.get("sections") or []
+    section_pairs = [(str(s.get("key") or ""), str(s.get("heading") or "")) for s in sections if isinstance(s, dict)]
+    owners = dict(lock.get("criterion_owners") or {})
+    patterns = (
+        (r"experience|similar assignments?", "relevant_experience", None),
+        (r"core business|firm|organisation|organization|registration", "firm_profile", None),
+        (r"technical and managerial capability|capability|capacity|staff|experts?|personnel", "key_experts", "firm_profile"),
+        (r"approach|methodology|work plan", "proposed_approach", None),
+        (r"understanding", "understanding_of_the_assignment", None),
+    )
+    for criterion in criteria if isinstance(criteria, list) else []:
+        name = str(criterion.get("name") or criterion.get("criterion") or criterion.get("label") or "") if isinstance(criterion, dict) else str(criterion)
+        if not name or owners.get(name):
+            continue
+        for pattern, preferred, fallback in patterns:
+            if not re.search(pattern, name, re.I):
+                continue
+            match = next((key for key, heading in section_pairs if key == preferred or preferred.replace("_", " ") in heading.lower()), "")
+            if not match and fallback:
+                match = next((key for key, heading in section_pairs if key == fallback or fallback.replace("_", " ") in heading.lower()), "")
+            if not match:
+                match = next((key for key, heading in section_pairs if re.search(pattern, f"{key} {heading}", re.I)), "")
+            owners[name] = match
+            break
     return {
         "evaluation_criteria": criteria if isinstance(criteria, list) else [],
         "eligibility": _items(lock.get("eligibility")),
@@ -43,6 +72,7 @@ def build_tor_breakdown(lock, analysis, submission_type):
         "length_limit_words": limit,
         "required_sections": _items(lock.get("required_sections") or lock.get("prescribed_sections")),
         "deliverables": _items(lock.get("deliverables") or analysis.get("deliverables")),
+        "criterion_owners": owners,
     }
 
 

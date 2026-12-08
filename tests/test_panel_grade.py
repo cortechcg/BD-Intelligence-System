@@ -339,6 +339,37 @@ def test_grade_draft_calls_the_configured_model_and_stores_new_keys(monkeypatch)
     assert "stratified household sample" in report
 
 
+def test_extract_retries_truncated_json_then_grades(monkeypatch):
+    calls = []
+
+    def _complete(**kwargs):
+        calls.append(kwargs)
+        if kwargs["stage"] == "panel_grade_extract":
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text='{"evaluation_criteria": [')], stop_reason="max_tokens") if len([c for c in calls if c["stage"] == "panel_grade_extract"]) == 1 else _response(_raw_criteria())
+        return _response(_generous(88))
+
+    monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
+    grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
+    assert grade["score"] is not None
+    assert [call["max_tokens"] for call in calls] == [12000, 12000, 10000]
+    assert "compact JSON" in calls[1]["messages"][0]["content"]
+
+
+def test_extract_recovers_truncated_but_usable_json_without_second_valid_response(monkeypatch):
+    calls = []
+
+    def _complete(**kwargs):
+        calls.append(kwargs)
+        if kwargs["stage"] == "panel_grade_extract":
+            content = '{"evaluation_criteria":[{"criterion":"Technical approach and methodology","description":"How the work will be done","weight_percent":60,"weight_stated":true,"weight_quote":"Technical approach and methodology is weighted 60 percent of the technical score."},'
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=content)], stop_reason="max_tokens")
+        return _response(_generous(88))
+
+    monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
+    grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
+    assert grade["score"] is not None
+
+
 def test_a_model_failure_blocks_without_raising(monkeypatch):
     def _complete(**kwargs):
         raise RuntimeError("model down")
@@ -581,6 +612,39 @@ def test_core_business_is_checked_in_the_firm_profile_not_eligibility():
     assert "Our core business is consulting" not in row["gap"]
     assert "eligibility" in " ".join(grade["critical_gaps"]).lower()
     assert "section firm_profile" in format_panel_report(grade)
+
+
+def test_panel_grade_prefers_tor_breakdown_criterion_ownership():
+    tor = "The firm's technical and managerial capability is evaluated."
+    sections = {
+        "firm_profile": "Technical and managerial capability is established.",
+        "key_experts": "Named experts have the required capability.",
+        "section_order": [("firm_profile", "Firm Profile"), ("key_experts", "Resources in Staff")],
+        "tor_breakdown": {"criterion_owners": {"Technical and managerial capability": "key_experts"}},
+    }
+    raw = {"evaluation_criteria": [{"criterion": "Technical and managerial capability", "weight_percent": 100,
+                                    "weight_stated": True, "weight_quote": tor}]}
+    grade = assemble_grade(ground_requirements(raw, tor, None), _generous(90), sections, tor, "EOI")
+    assert grade["criteria"][0]["section"] == "key_experts"
+
+
+def test_fractional_panel_score_format_matches_email_subject():
+    from intelligence.panel_grade import format_panel_report
+
+    grade = {"status": READY, "score": 26.7, "headline": "Panel grade 26.7/100 — READY."}
+    assert format_panel_report(grade).startswith("READY FOR REVIEW panel 26.7/100")
+    sent = {}
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(email_report, "build_proposal_docx", lambda *args: None)
+    monkeypatch.setattr(email_report, "_send_email", lambda subject, content, attachment_path=None: sent.update(subject=subject, content=content) or True)
+    email_report.send_proposal_email({
+        "title": "Baseline study", "client": "SOS", "deadline": "2099-12-01", "score": 80,
+        "recommendation": "BID", "source_url": "https://example.org/t", "analysis": {"opportunity": {}, "bid_analysis": {}},
+        "matched_team": {"matched_team": {}}, "budget": {},
+        "proposal_sections": {"panel_grade": grade, "methodology": EVIDENCE},
+    })
+    assert "panel 26.7/100" in sent["subject"]
+    monkeypatch.undo()
 
 
 def test_a_fix_that_quotes_missing_text_is_replaced():
