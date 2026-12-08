@@ -604,6 +604,7 @@ _GATE_FIX = {
     "unsupported_claim": "This claim has no supporting evidence. Support it from the evidence pack, or remove it.",
     "template_numbering": "Remove this template numbering. Use the client's headings only, without house numbers.",
     "invented_weight": "The ToR states no such weight. Remove every evaluation weight, score or percentage the ToR does not state.",
+    "short_section": "Rewrite this outline section as complete proposal prose of at least 80 words, preserving its assigned purpose and evidence.",
 }
 
 
@@ -631,7 +632,7 @@ house template numbering. Every named past assignment, client, person,
 figure and date must come from the evidence pack. Where the evidence does
 not exist, leave the claim out rather than mark it. Do not write
 [INSUFFICIENT EVIDENCE], [NOT VERIFIED], [UNKNOWN] or any bracketed marker.
-Do not state an evaluation weight or score the ToR does not state. Do not
+Do not state evaluation weights, points or percentages unless quoted verbatim from the ToR. Do not
 add prices, day rates or a budget. Keep every accurate, supported fact.
 
 DEFECTS TO REMOVE:
@@ -1084,7 +1085,7 @@ def _eval_criteria_block(analysis: dict, submission_type: str = "FULL_PROPOSAL")
                 "when this chapter owns it. Each owned criterion needs its own "
                 "paragraph of at least 60 words: the client's name for it, how "
                 "Cortech meets it, and the evidence. A keyword is not a mark. "
-                "Where a weight is given, the heavier criterion gets the longer "
+                "Do not state evaluation weights, points or percentages unless quoted verbatim from the ToR. Where a weight is given, the heavier criterion gets the longer "
                 "answer.\n"
                 + json.dumps(criteria, indent=2)
             )
@@ -1095,7 +1096,7 @@ def _eval_criteria_block(analysis: dict, submission_type: str = "FULL_PROPOSAL")
                 "Each owned criterion needs its own paragraph of at least 60 words: "
                 "the client's criterion name, how Cortech meets it on this assignment "
                 "(geography, method, deliverable), and the evidence. A keyword is not "
-                "a mark. Where a weight is given, the heavier criterion gets the longer "
+                "a mark. Do not state evaluation weights, points or percentages unless quoted verbatim from the ToR. Where a weight is given, the heavier criterion gets the longer "
                 "answer.\n"
                 + json.dumps(criteria, indent=2)
             )
@@ -1954,7 +1955,17 @@ def _generate_section(
 
         assembled += chunk
         if stop not in ("max_tokens", "length") and not _looks_truncated(assembled):
-            return humanize_draft(_enforce_no_monetary(section_name, assembled.strip()))
+            result = humanize_draft(_enforce_no_monetary(section_name, assembled.strip()))
+            if word_count(result) >= 80 or attempt >= 1:
+                return result
+            logger.warning(f"  [{section_name}] section is under 80 words; regenerating compactly")
+            assembled = ""
+            spent = 0
+            messages = _section_user_messages(
+                system_blocks,
+                live_prompt + "\n\nCOMPACT REWRITE: produce at least 80 words and stay under 1200 words. Use short paragraphs; tables have at most 15 rows and short cells, with no repeated rows. Return only the complete section.",
+            )
+            continue
         logger.warning(
             f"  [{section_name}] output truncated "
             f"(stop_reason={stop}, attempt={attempt + 1}/{max_attempts}) — continuing"
@@ -1962,6 +1973,29 @@ def _generate_section(
         messages = _section_user_messages(system_blocks, live_prompt, assembled)
 
     cleaned = _trim_to_clean_end(assembled)
+    if word_count(cleaned) < 80 and attempt >= 1:
+        # Reserve one call for a compact rewrite when a long first pass failed
+        # to produce a usable section.
+        compact_prompt = live_prompt + "\n\nCOMPACT REWRITE: produce at least 80 words and stay under 1200 words. Tables max 15 rows, short cells, no repeated rows. Return only the complete section."
+        response = complete(
+            model=model, max_tokens=min(max_tokens, 3500), system=system,
+            stage=f"proposal_section:{section_name}:compact",
+            messages=_section_user_messages(system_blocks, compact_prompt),
+        )
+        _log_cache_usage(response, f"{section_name}+compact")
+        compact = _trim_to_clean_end(get_text(response).strip())
+        if word_count(compact) > word_count(cleaned):
+            cleaned = compact
+    if word_count(cleaned) < 80 and assembled.strip():
+        complete_units = re.split(r"\n\s*\n", assembled.strip())
+        retained = []
+        for unit in complete_units:
+            if _looks_truncated(unit):
+                break
+            retained.append(unit)
+        partial = "\n\n".join(retained).strip()
+        if len(partial) > len(cleaned):
+            cleaned = partial
     if cleaned != assembled.strip():
         logger.warning(
             f"  [{section_name}] still unfinished after {max_attempts} attempts — "
@@ -3707,7 +3741,7 @@ Create:
 4. Note on parallel vs sequential activities
 5. A text-based Gantt table showing Month/Week vs Activities
 
-Format the Gantt as a complete markdown table with every phase/activity row filled.
+Format the Gantt as a compact complete markdown table, max 15 rows, one row per activity, months as columns marked X. Use short cells and do not repeat rows.
 Include no payment amounts or cost columns — milestones are described by
 deliverable and date only.
 Professional. 500-700 words. Do not stop after a heading such as "GANTT CHART".
