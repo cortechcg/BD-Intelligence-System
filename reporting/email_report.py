@@ -1759,7 +1759,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
     panel_score = panel.get("score")
     use_panel = bool(panel)
     gate_blocked = panel_status != "READY"
-    panel_verdict = (f"{_whole(panel_score)}/100" if isinstance(panel_score, (int, float)) and not isinstance(panel_score, bool) else "Grade error - not scored")
+    panel_verdict = (f"{_whole(panel_score)}/100" if isinstance(panel_score, (int, float)) and not isinstance(panel_score, bool) else ("Grade error - not scored" if panel else "Panel grade unavailable"))
     review_items.insert(0, (
         "Quality gate",
         "Internal quality gate diagnostics only.",

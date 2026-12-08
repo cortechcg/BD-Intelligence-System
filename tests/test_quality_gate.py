@@ -256,14 +256,14 @@ def _send(monkeypatch, gate):
 
 def test_email_subject_says_blocked_below_the_bar(monkeypatch):
     sent = _send(monkeypatch, {"status": "BLOCKED", "score": 52, "headline": "Quality 52/100 (bar 70) — BLOCKED."})
-    assert sent["subject"].startswith("BLOCKED panel Grade error - not scored")
+    assert sent["subject"].startswith("BLOCKED panel Panel grade unavailable")
     assert "READY" not in sent["subject"]
     assert "Internal quality gate diagnostics only" in sent["content"]
 
 
 def test_email_subject_says_ready_only_when_the_gate_passed(monkeypatch):
     sent = _send(monkeypatch, {"status": "READY", "score": 91, "headline": "Quality 91/100 (bar 70) — READY."})
-    assert sent["subject"].startswith("BLOCKED panel Grade error - not scored")
+    assert sent["subject"].startswith("BLOCKED panel Panel grade unavailable")
 
 
 def test_email_without_a_gate_result_is_blocked(monkeypatch):

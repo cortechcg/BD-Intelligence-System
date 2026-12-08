@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -442,6 +443,43 @@ def test_a_ready_panel_score_is_the_number_in_the_subject(monkeypatch):
         },
     })
     assert sent["subject"].startswith("READY FOR REVIEW panel 88/100")
+
+
+def test_unscored_panel_grade_is_never_rendered_as_zero_and_missing_grade_does_not_use_gate(monkeypatch):
+    from intelligence.panel_grade import format_panel_report
+
+    unscored = {"score": None, "status": "ERROR", "headline": ""}
+    report = format_panel_report(unscored)
+    assert "Grade error - not scored" in report
+    assert "0/100" not in report
+
+    sent = {}
+    monkeypatch.setattr(email_report, "build_proposal_docx", lambda *args: None)
+    monkeypatch.setattr(
+        email_report, "_send_email",
+        lambda subject, content, attachment_path=None: sent.update(subject=subject, content=content) or True,
+    )
+    base = {
+        "title": "Baseline study", "client": "SOS", "deadline": "2099-12-01", "score": 80,
+        "recommendation": "BID", "source_url": "https://example.org/t",
+        "analysis": {"opportunity": {}, "bid_analysis": {}}, "matched_team": {"matched_team": {}},
+        "budget": {},
+    }
+    base["proposal_sections"] = {
+        "methodology": EVIDENCE,
+        "quality_gate": {"status": READY, "score": 100, "headline": "Quality 100/100 — READY."},
+        "panel_grade": unscored,
+    }
+    email_report.send_proposal_email(base)
+    assert "Grade error - not scored" in sent["content"]
+    assert not re.search(r"(?<![0-9])0/100", sent["content"])
+    assert "Quality 100/100 — READY." not in sent["content"]
+
+    sent.clear()
+    base["proposal_sections"].pop("panel_grade")
+    email_report.send_proposal_email(base)
+    assert "Quality 100/100 — READY." not in sent["content"]
+    assert "Grade error - not scored" not in sent["content"]
 
 
 def test_dashboard_detail_shows_the_panel_gaps():
