@@ -194,6 +194,8 @@ def _headings(sections: dict) -> dict[str, str]:
         for item in order:
             if isinstance(item, dict) and item.get("key"):
                 found[str(item["key"])] = _clean(item.get("heading") or item["key"], 120)
+            elif isinstance(item, (list, tuple)) and item:
+                found[str(item[0])] = _clean(item[1] if len(item) > 1 else item[0], 120)
     return found
 
 
@@ -421,6 +423,7 @@ def _criteria_rows(raw_list, tor_norm: str) -> list[dict]:
             "criterion": name,
             "description": described or description,
             "weight_percent": weight,
+            "max_points": _numeric(item.get("max_points") or item.get("points") or item.get("maximum")),
             "quote": grounded_quote or described,
         })
     return rows
@@ -478,9 +481,17 @@ def _analysis_criteria(analysis: dict | None, tor_norm: str, tor_raw: str) -> li
             "criterion": name,
             "description": description,
             "weight_percent": weight,
+            "max_points": _numeric(item.get("max_points") or item.get("points") or item.get("maximum")),
             "quote": description if _quoted(description, tor_norm) else "",
         })
     return rows
+
+
+def _numeric(value):
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _weight_near(weight, name: str, tor_raw: str) -> bool:
@@ -736,7 +747,10 @@ def assemble_grade(
         if status not in _RANK:
             status = "missing"
         score = model.get("score")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
+        if model.get("status") == "unscored" or isinstance(score, bool) or not isinstance(score, (int, float)):
+            if model.get("status") == "unscored":
+                scored_criteria.append({"criterion": row["criterion"], "weight": float(row["weight_percent"]) if use_weight else None, "score": None, "status": "unscored", "section": "", "evidence": "", "gap": ""})
+                continue
             score = 0.0
         score = max(0.0, min(100.0, float(score)))
         evidence = _clean(model.get("evidence"), 220)
@@ -789,10 +803,12 @@ def assemble_grade(
             "gap": _criterion_gap(model.get("gap"), section_text, headings.get(section_key, ""), row["criterion"], status),
         })
 
-    if scored_criteria:
-        weights = [row["weight"] if row["weight"] else 1.0 for row in scored_criteria]
+    scored_only = [row for row in scored_criteria if row["status"] != "unscored"]
+    unscored_count = len(scored_criteria) - len(scored_only)
+    if scored_only:
+        weights = [row["weight"] if row["weight"] else 1.0 for row in scored_only]
         total = sum(weights) or 1.0
-        earned = sum(weight * (row["score"] / 100.0) for weight, row in zip(weights, scored_criteria))
+        earned = sum(weight * (row["score"] / 100.0) for weight, row in zip(weights, scored_only))
         overall = round(100.0 * earned / total, 1)
     else:
         section_scores = []
@@ -864,7 +880,7 @@ def assemble_grade(
     gaps = _unique(gaps)[:8]
     cap_hit = cap_applied and score_before > MANDATORY_CAP
     blocked = overall < QUALITY_BAR or cap_applied or mandatory_partial or bool(gaps)
-    status = BLOCKED if blocked else READY
+    status = "ERROR" if scored_criteria and unscored_count * 2 > len(scored_criteria) else (BLOCKED if blocked else READY)
     cap_reason = ""
     if cap_hit and mandatory_missing:
         cap_reason = "a mandatory item is missing"
@@ -878,7 +894,7 @@ def assemble_grade(
     }
     return {
         "status": status,
-        "score": round(overall, 1),
+        "score": None if status == "ERROR" else round(overall, 1),
         "bar": QUALITY_BAR,
         "headline": headline,
         "criteria_source": source,
@@ -1108,6 +1124,7 @@ def _score_prompt(requirements: dict, sections: dict, submission_type: str) -> s
 Grade every drafted section against the requirements. Be strict.
 For an Expression of Interest, do not reward a full methodology the notice did not ask for.
 For a technical proposal, score the technical envelope only. Price is a separate envelope and is out of scope.
+For each criterion, return a score from 0 to 100 representing the percent of that criterion's own maximum points.
 
 REQUIREMENTS:
 {wrap_untrusted(json.dumps(rubric, ensure_ascii=False))}
@@ -1123,6 +1140,36 @@ Return ONLY this JSON shape:
   "critical_gaps": []
 }}
 evidence must be a verbatim sentence from the draft, or an empty string."""
+
+
+def _score_criteria_batched(requirements, sections, submission_type):
+    criteria = requirements.get("evaluation_criteria") or []
+    financial = re.compile(r"financial|price|cost proposal", re.I)
+    criteria = [r for r in criteria if not (str(submission_type).upper() in ("EOI", "FULL_PROPOSAL") and financial.search(str(r.get("criterion") or "")))]
+    result = {"criteria": [], "sections": [], "compliance": [], "critical_gaps": []}
+    def call(batch):
+        subset = dict(requirements, evaluation_criteria=batch)
+        payload = _complete_json("panel_grade_score", _SCORE_SYSTEM,
+                                 _score_prompt(subset, sections, submission_type), 6000)
+        result["sections"] = payload.get("sections") or result["sections"]
+        result["compliance"] = payload.get("compliance") or result["compliance"]
+        result["critical_gaps"].extend(payload.get("critical_gaps") or [])
+        return {_squash(x.get("criterion")): x for x in _dicts(payload.get("criteria"))}
+    for start in range(0, len(criteria), 5):
+        batch = criteria[start:start + 5]
+        scored = call(batch)
+        for row in [r for r in batch if _squash(r["criterion"]) not in scored]:
+            scored.update(call([row]))
+        for row in batch:
+            got = scored.get(_squash(row["criterion"]))
+            if got is None:
+                result["criteria"].append({"criterion": row["criterion"], "score": None, "status": "unscored", "gap": ""})
+                continue
+            raw, maximum = got.get("score"), row.get("max_points")
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) and isinstance(maximum, (int, float)):
+                got["score"] = float(raw) if raw > maximum and raw <= 100 else (float(raw) / maximum * 100 if maximum else float(raw))
+            result["criteria"].append(got)
+    return result
 
 
 def grade_draft(
@@ -1155,12 +1202,7 @@ def grade_draft(
             12000,
         )
         requirements = ground_requirements(extracted, tor, analysis)
-        scored = _complete_json(
-            "panel_grade_score",
-            _SCORE_SYSTEM,
-            _score_prompt(requirements, sections, submission_type),
-            10000,
-        )
+        scored = _score_criteria_batched(requirements, sections, submission_type)
     except SpendCapError:
         raise
     except Exception as exc:

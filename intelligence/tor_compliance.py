@@ -76,6 +76,50 @@ def build_tor_breakdown(lock, analysis, submission_type):
     }
 
 
+def rebuild_criterion_owners(sections, breakdown):
+    """Map criteria onto the actual drafted section keys and headings."""
+    sections = sections if isinstance(sections, dict) else {}
+    breakdown = breakdown if isinstance(breakdown, dict) else {}
+    order = sections.get("section_order") or []
+    headings = {}
+    for item in order:
+        if isinstance(item, dict) and item.get("key"):
+            headings[str(item["key"])] = str(item.get("heading") or item["key"])
+        elif isinstance(item, str):
+            headings[item] = item.replace("_", " ")
+        elif isinstance(item, (list, tuple)) and item:
+            headings[str(item[0])] = str(item[1] if len(item) > 1 else item[0])
+    keys = [k for k, v in sections.items() if isinstance(v, str) and v.strip() and k not in {"section_order"}]
+    for key in keys:
+        headings.setdefault(key, key.replace("_", " "))
+    def choose(pattern):
+        return next((k for k in keys if re.search(pattern, f"{k} {headings.get(k,'')}", re.I)), "")
+    defaults = {
+        "understanding": choose(r"understanding|assignment purpose|objectives"),
+        "methodology": choose(r"methodology|approach|implementation|work plan"),
+        "qa": choose(r"quality|assurance|risk"),
+        "experience": choose(r"experience|similar work|references|examples|capacity|personnel|key experts"),
+    }
+    owners = dict(breakdown.get("criterion_owners") or {})
+    for row in breakdown.get("evaluation_criteria") or []:
+        name = str(row.get("name") or row.get("criterion") or row.get("label") or row.get("description") or "") if isinstance(row, dict) else str(row)
+        if not name:
+            continue
+        low = name.lower()
+        if re.search(r"financial|price|cost proposal", low):
+            continue
+        if re.search(r"overall|general adherence|understanding|compliance", low): owner = defaults["understanding"]
+        elif re.search(r"methodolog|approach|deliverable|implementation plan", low): owner = defaults["methodology"]
+        elif re.search(r"quality assurance|\bqa\b|risk", low): owner = defaults["qa"] or defaults["methodology"]
+        elif re.search(r"safeguarding|psea|child labour|child labor", low): owner = defaults["qa"] or defaults["methodology"]
+        elif re.search(r"local presence|previous work|references|key personnel|technical capacity|capacity", low): owner = defaults["experience"]
+        else: owner = next((k for k in keys if re.search(rf"{re.escape(w)}", f"{k} {headings.get(k,'')}", re.I) for w in re.findall(r"[a-z]{5,}", low)), "")
+        if owner:
+            owners[name] = owner
+    breakdown["criterion_owners"] = owners
+    return breakdown
+
+
 def check_tor_compliance(sections, breakdown):
     sections = sections if isinstance(sections, dict) else {}
     breakdown = breakdown if isinstance(breakdown, dict) else {}

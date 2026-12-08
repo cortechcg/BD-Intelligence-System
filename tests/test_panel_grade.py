@@ -351,7 +351,7 @@ def test_extract_retries_truncated_json_then_grades(monkeypatch):
     monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
     grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
     assert grade["score"] is not None
-    assert [call["max_tokens"] for call in calls] == [12000, 12000, 10000]
+    assert [call["max_tokens"] for call in calls] == [12000, 12000, 6000]
     assert "compact JSON" in calls[1]["messages"][0]["content"]
 
 
@@ -368,6 +368,27 @@ def test_extract_recovers_truncated_but_usable_json_without_second_valid_respons
     monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
     grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
     assert grade["score"] is not None
+
+
+def test_scoring_batches_at_five_and_retries_missing_row(monkeypatch):
+    from intelligence.panel_grade import _score_criteria_batched
+    criteria = [{"criterion": f"Criterion {i}", "max_points": 10, "weight_percent": None} for i in range(11)]
+    calls = []
+    def complete(**kwargs):
+        calls.append(kwargs)
+        rows = kwargs["messages"][0]["content"]
+        import re
+        names = re.findall(r'Criterion \d+', rows)
+        # Simulate one omitted row in the first batch; singleton retry returns it.
+        if len(calls) == 1:
+            names = names[:-1]
+        return _response({"criteria": [{"criterion": n, "score": 8, "status": "met", "evidence": "", "gap": ""} for n in names]})
+    monkeypatch.setattr("intelligence.panel_grade.complete", complete)
+    result = _score_criteria_batched({"evaluation_criteria": criteria}, _draft(), "FULL_PROPOSAL")
+    assert len(calls) == 4
+    assert all(c["max_tokens"] == 6000 for c in calls)
+    assert len(result["criteria"]) == 11
+    assert result["criteria"][0]["score"] == 80
 
 
 def test_a_model_failure_blocks_without_raising(monkeypatch):
