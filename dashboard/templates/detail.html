@@ -609,16 +609,20 @@
     </div>
     <div class="tile">
       <div class="tile__label">Panel grade</div>
-      <div class="tile__value">{% if d.panel_grade and d.panel_grade.score is not none %}{{ d.panel_grade.score }}<span class="tile__unit">/ 100</span>{% else %}Panel grade unavailable{% endif %}</div>
-      <div class="tile__sub">{{ d.panel_grade.status if d.panel_grade else "Panel grade unavailable" }}</div>
+      <div class="tile__value">{% if d.panel_grade and d.panel_grade.score is not none %}{{ d.panel_grade.score|round(0, 'common')|int }}<span class="tile__unit">/ 100</span>{% else %}Grade error - not scored{% endif %}</div>
+      <div class="tile__sub">{% if d.panel_grade and d.panel_grade.score is not none %}{{ "READY FOR REVIEW" if d.panel_grade.status == "READY" else "BLOCKED" }} panel{% else %}Grade error - not scored{% endif %}</div>
     </div>
   </div>
 
   {% if d.has_draft and d.quality_gate %}
   {% set qg = d.quality_gate %}
   <section class="panel" id="quality-gate" aria-labelledby="h-gate">
-    <div class="band {% if qg.status == 'READY' %}band--info{% else %}band--critical{% endif %} band--wide" role="status">
+    <div class="band {% if d.panel_grade %}band--warn{% elif qg.status == 'READY' %}band--info{% else %}band--critical{% endif %} band--wide" role="status">
+      {% if d.panel_grade %}
+      <strong>Superseded diagnostic</strong> — not the submission score.
+      {% else %}
       <strong>{{ "READY FOR REVIEW" if qg.status == "READY" else "BLOCKED — not ready" }}</strong> · {{ qg.headline }}
+      {% endif %}
     </div>
     <div class="panel__head">
       <div>
@@ -755,10 +759,10 @@
   <section class="panel" aria-labelledby="h-committee">
     <div class="panel__head">
       <div>
-        <h3 class="panel__title" id="h-committee">Simulated internal reading of uploaded final</h3>
-        <p class="panel__desc">{{ committee.warning }} The pass mark is {{ committee.bar_percent }}% of the weighted criteria.</p>
+        <h3 class="panel__title" id="h-committee">{% if d.panel_grade %}Superseded committee reading{% else %}Simulated internal reading{% endif %}</h3>
+        <p class="panel__desc">{% if d.panel_grade %}Not the submission score. {% endif %}{{ committee.warning }}</p>
       </div>
-      <span class="panel__note">{% if committee.score_percent is not none %}{{ committee.score_percent }}%{% if committee.points_short %} · {{ committee.points_short }} points short{% endif %}{% else %}Not scored{% endif %}</span>
+      <span class="panel__note">{% if d.panel_grade %}not the submission score{% elif committee.score_percent is not none %}{{ committee.score_percent }}%{% if committee.points_short %} · {{ committee.points_short }} points short{% endif %}{% else %}Not scored{% endif %}</span>
     </div>
     <div class="table-wrap table-wrap--flush">
       <table class="table">
