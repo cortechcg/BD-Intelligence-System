@@ -1567,13 +1567,20 @@ def send_proposal_email(opportunity_result: dict) -> None:
     urgency        = get_urgency_level(str(deadline))
     quality        = proposal.get("quality_score", {}) if isinstance(proposal.get("quality_score"), dict) else {}
     quality_line   = ""
-    if quality.get("overall_score") is not None:
+    has_panel = isinstance(proposal.get("panel_grade"), dict) and bool(proposal.get("panel_grade"))
+    if quality.get("overall_score") is not None and not has_panel:
         quality_line = (
             f"<p style='margin:8px 0 0;font-size:13px;color:#555'>"
             f"Self-assessed: <strong>{_html(_whole(quality['overall_score']))}/100</strong> — "
             f"weakest: {_html(quality.get('weakest_criterion', 'N/A'))}. "
             f"{_html(quality.get('one_improvement', ''))}"
             f"</p>"
+        )
+    elif quality.get("overall_score") is not None:
+        quality_line = (
+            "<p style='margin:8px 0 0;font-size:12px;color:#8A7A5A'>"
+            "Superseded drafting self-score — not the submission score."
+            "</p>"
         )
     grounding = proposal.get("claim_grounding") if isinstance(proposal.get("claim_grounding"), dict) else {}
     grounding_line = ""

@@ -192,16 +192,80 @@ def _headings(sections: dict) -> dict[str, str]:
     return found
 
 
+# Heading or key only. A mention in another chapter does not move the requirement.
+_SECTION_ROLES = (
+    (("core business",), ("firm_profile", "org_profile", "firm profile", "organisational")),
+    (("eligib",), ("eligibility",)),
+    (("experience", "track record", "past performance"), ("relevant_experience", "track_record", "experience")),
+    (("team", "personnel", "named expert", "key expert"), ("team_section", "key_experts", "team", "expert")),
+    (("methodolog", "technical approach"), ("methodology", "approach")),
+    (("work plan", "timeline"), ("work_plan", "work plan", "timeline")),
+    (("risk",), ("risk",)),
+    (("understanding",), ("understanding", "introduction", "background")),
+)
+
+
 def _mapped_section(item: str, prose: dict[str, str], headings: dict[str, str]) -> str:
-    """Choose the proposal section whose key or heading best names a criterion."""
+    """The chapter that should answer this requirement, from its heading or key."""
     terms = set(_sig_words(item))
     best_key, best_hits = "", 0
     for key in prose:
-        key_terms = set(_sig_words(key)) | set(_sig_words(headings.get(key, "")))
-        hits = len(terms & key_terms)
+        label = f"{headings.get(key, '')} {key.replace('_', ' ')}"
+        hits = len(terms & set(_sig_words(label)))
         if hits > best_hits:
             best_key, best_hits = key, hits
-    return best_key if best_hits else ""
+    if best_hits:
+        return best_key
+    blob = _squash(item)
+    for needles, roles in _SECTION_ROLES:
+        if not any(needle in blob for needle in needles):
+            continue
+        for key in prose:
+            label = _squash(f"{headings.get(key, '')} {key} {key.replace('_', ' ')}")
+            if any(role in label or role.replace("_", " ") in label for role in roles):
+                return key
+    return ""
+
+
+def _cites_missing_text(fix: str, section_text: str) -> bool:
+    norm = _squash(section_text)
+    for quote in re.findall(r"[\"“'](.+?)[\"”']", fix or ""):
+        if len(_squash(quote)) >= 8 and _squash(quote) not in norm:
+            return True
+    return False
+
+
+def _criterion_gap(gap, section_text: str, heading: str, requirement: str, status: str) -> str:
+    text = "" if _cites_missing_text(_clean(gap, 220), section_text) else _clean(gap, 220)
+    if status == "met":
+        return text
+    if text and len(text) >= 24:
+        return text
+    return _ground_fix("", section_text, heading, requirement)
+
+
+def _section_fixes(fixes: list[str], section_text: str, heading: str) -> list[str]:
+    kept = []
+    dropped = False
+    for fix in fixes:
+        if _cites_missing_text(fix, section_text) or len(fix) < 24:
+            dropped = True
+            continue
+        kept.append(fix)
+    if kept or not dropped:
+        return kept
+    return [_ground_fix("", section_text, heading, heading or "this section")]
+
+
+def _ground_fix(fix: str, section_text: str, heading: str, requirement: str) -> str:
+    """A fix must refer to the saved section, not to text that is not in it."""
+    if fix and not _cites_missing_text(fix, section_text) and len(fix) >= 24:
+        return fix
+    where = heading or "the assigned section"
+    return (
+        f"In {where}, answer {requirement} with evidence from this assignment. "
+        "The saved text does not yet do that."
+    )
 
 
 def _has_person_name(text: str) -> bool:
@@ -221,7 +285,12 @@ def _cover(item: str, draft_norm: str, target_norm: str | None = None) -> str:
     target_norm = draft_norm if target_norm is None else target_norm
     words = _sig_words(item)
     if len(words) < 2:
-        return "partial"
+        tokens = [word for word in re.findall(r"[a-z]{4,}", _squash(item)) if word not in _STOP]
+        words = words or tokens
+        if not words:
+            return "missing"
+        if len(words) < 2:
+            return "partial" if words[0] in target_norm else "missing"
     ratio = sum(1 for word in words if word in target_norm) / len(words)
     if ratio >= 0.6 and len(words) >= 3:
         return "met"
@@ -591,13 +660,35 @@ def assemble_grade(
             score = 0.0
         score = max(0.0, min(100.0, float(score)))
         evidence = _clean(model.get("evidence"), 220)
-        section_key = str(model.get("section") or "")
-        if section_key not in prose:
-            section_key = _mapped_section(row["criterion"], prose, headings)
-        target_norm = _squash(prose[section_key]) if section_key else draft_norm
-        if status == "met" and (not evidence or _squash(evidence) not in target_norm):
-            status = "partial"
+        # Ignore the model's chapter. Score the chapter that should answer this.
+        section_key = _mapped_section(row["criterion"], prose, headings)
+        section_text = prose.get(section_key, "")
+        target_norm = _squash(section_text)
+        if not section_key:
+            status = "missing"
             evidence = ""
+            gaps.append(
+                f"{row['criterion']} has no section assigned to answer it. "
+                "It is not treated as covered by another chapter."
+            )
+        elif status == "met" and evidence and _squash(evidence) in target_norm:
+            pass
+        else:
+            detected = _cover(row["criterion"], target_norm, target_norm)
+            if status == "met":
+                status = "partial" if detected == "met" else detected
+                evidence = ""
+            else:
+                status = _worse(status, detected)
+            for other, other_text in prose.items():
+                if other == section_key:
+                    continue
+                if _cover(row["criterion"], _squash(other_text), _squash(other_text)) in ("met", "partial"):
+                    gaps.append(
+                        f"{row['criterion']} is checked in {section_key}, not in {other} "
+                        "where the words happen to appear."
+                    )
+                    break
         score = min(score, _STATUS_CAP[status])
         if section_key and section_key in caps:
             score = min(score, caps[section_key])
@@ -614,8 +705,8 @@ def assemble_grade(
             "score": round(score, 1),
             "status": status,
             "section": section_key,
-            "evidence": evidence,
-            "gap": _clean(model.get("gap"), 220),
+            "evidence": evidence if evidence and _squash(evidence) in target_norm else "",
+            "gap": _criterion_gap(model.get("gap"), section_text, headings.get(section_key, ""), row["criterion"], status),
         })
 
     if scored_criteria:
@@ -681,7 +772,11 @@ def assemble_grade(
             "meets": _strings(model.get("meets")),
             "partial": _strings(model.get("partial")),
             "misses": _strings(model.get("misses")),
-            "fixes": _strings(model.get("fixes"), 4),
+            "fixes": _section_fixes(
+                _strings(model.get("fixes"), 4),
+                prose.get(key, ""),
+                headings.get(key) or key.replace("_", " ").title(),
+            ),
             "flags": flags,
         })
         for miss in section_rows[-1]["misses"][:1]:
@@ -1031,7 +1126,12 @@ def format_panel_report(grade: dict | None) -> str:
         if isinstance(score, (int, float)) and not isinstance(score, bool)
         else "Grade error - not scored"
     )
-    lines = [headline, ""]
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        word = "READY FOR REVIEW" if str(grade.get("status") or "") == READY else "BLOCKED"
+        verdict = f"{word} panel {int(round(float(score)))}/100"
+    else:
+        verdict = "BLOCKED panel Grade error - not scored"
+    lines = [verdict, headline, ""]
     lines.append("Critical gaps to fix before submission")
     gaps = grade.get("critical_gaps") or []
     if not gaps:
@@ -1080,7 +1180,8 @@ def format_panel_report(grade: dict | None) -> str:
             weight = f"weight {row['weight']:g} — "
         value = row.get("score")
         shown = f"{value:g}/100" if isinstance(value, (int, float)) and not isinstance(value, bool) else "Grade error - not scored"
-        lines.append(f"{row.get('criterion')} — {weight}{shown} — {row.get('status')}")
+        where = row.get("section") or "no assigned section"
+        lines.append(f"{row.get('criterion')} — section {where} — {weight}{shown} — {row.get('status')}")
         if row.get("gap"):
             lines.append(str(row["gap"]))
     if not grade.get("criteria"):
