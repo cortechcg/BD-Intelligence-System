@@ -117,8 +117,20 @@ def _clean(value) -> str:
 def _drafted(sections: dict) -> dict[str, str]:
     return {
         str(k): v for k, v in (sections or {}).items()
-        if k not in _META_KEYS and isinstance(v, str) and v.strip()
+        if k not in _META_KEYS and isinstance(v, str)
     }
+
+
+def _outline_section_keys(sections: dict) -> set[str]:
+    outline = sections.get("submission_outline") if isinstance(sections.get("submission_outline"), dict) else {}
+    return {
+        str(item.get("key")) for item in (outline.get("sections") or [])
+        if isinstance(item, dict) and item.get("key")
+    }
+
+
+def _word_count(text: str) -> int:
+    return len(re.findall(r"\b[\w'-]+\b", text or ""))
 
 
 # ── Criteria ────────────────────────────────────────────────────────────────
@@ -214,7 +226,13 @@ def find_blockers(sections: dict, criteria_source: str) -> list[dict]:
     """Every defect a committee would see, by section. Values are quoted short."""
     blockers: list[dict] = []
     allowed_numbers = _prescribed_numbers(sections)
+    outline_keys = _outline_section_keys(sections)
     for key, text in _drafted(sections).items():
+        if key in outline_keys and _word_count(text) < 80:
+            blockers.append({
+                "kind": "short_section", "section": key,
+                "text": f"outline section has {_word_count(text)} words; minimum is 80",
+            })
         for m in _MARKERS.finditer(text):
             blockers.append({"kind": "placeholder", "section": key, "text": m.group(0)[:60]})
         for m in _SECTION_WORD.finditer(text):
@@ -324,6 +342,7 @@ _KIND_LABEL = {
     "unsupported_claim": "unsupported claims",
     "template_numbering": "leaked template numbering",
     "invented_weight": "evaluation weights the ToR does not state",
+    "short_section": "outline sections under 80 words",
 }
 
 

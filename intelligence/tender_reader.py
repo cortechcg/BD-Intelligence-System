@@ -1136,14 +1136,20 @@ def plan_draft_outline(
             name = str(criterion.get("name") or criterion.get("criterion") or criterion.get("label") or "").strip()
             if not name:
                 continue
-            terms = re.findall(r"[a-z0-9]+", name.lower())
-            candidates = []
-            for item in sections:
-                heading = (item["heading"] + " " + item["key"].replace("_", " ")).lower()
-                score = sum(1 for term in terms if len(term) > 3 and term in heading)
-                candidates.append((score, item))
-            if candidates:
-                owner = max(candidates, key=lambda pair: pair[0])[1]
+            lower = name.lower()
+            role_groups = (
+                (("method", "approach", "work plan", "implementation"), ("method", "approach", "work plan", "implementation")),
+                (("capacity", "profile", "personnel", "team", "experience", "expert"), ("experience", "team", "expert", "profile", "personnel", "capacity")),
+                (("overall response", "adherence", "compliance", "understanding"), ("understanding", "assignment", "compliance", "response")),
+                (("quality", "risk"), ("quality", "risk", "assurance")),
+            )
+            role_terms = next((terms for triggers, terms in role_groups if any(t in lower for t in triggers)), ())
+            owner = next((item for item in sections if any(term in (item["heading"] + " " + item["key"]).lower() for term in role_terms)), None)
+            if owner is None:
+                terms = [term for term in re.findall(r"[a-z0-9]+", lower) if len(term) > 3]
+                candidates = [(sum(1 for term in terms if term in (item["heading"] + " " + item["key"].replace("_", " ")).lower()), item) for item in sections]
+                owner = max(candidates, key=lambda pair: pair[0])[1] if candidates and max(candidates, key=lambda pair: pair[0])[0] else None
+            if owner:
                 owner.setdefault("must_include", []).append(name)
                 criterion_owners[name] = owner["key"]
         lock["criterion_owners"] = criterion_owners

@@ -212,10 +212,39 @@ _SECTION_ROLES = (
 
 def _mapped_section(item: str, prose: dict[str, str], headings: dict[str, str], owners: dict | None = None) -> str:
     """The chapter that should answer this requirement, from its heading or key."""
-    terms = set(_sig_words(item))
-    owner = (owners or {}).get(item)
+    owner_map = owners or {}
+    owner = owner_map.get(item)
     if owner in prose:
         return owner
+    # Numbered subcriteria inherit a parent's explicit owner (for example
+    # 2.3 Implementation plan and schedule under criterion 2).
+    prefix = re.match(r"^\s*(\d+(?:\.\d+)*)", item)
+    if prefix:
+        parts = prefix.group(1).split(".")
+        candidates = []
+        for name, key in owner_map.items():
+            match = re.match(r"^\s*(\d+(?:\.\d+)*)", str(name))
+            if key in prose and match and match.group(1) == parts[0]:
+                candidates.append((len(match.group(1)), key))
+        if candidates:
+            return max(candidates)[1]
+        for name, key in owner_map.items():
+            if key in prose and str(name).lower() in item.lower():
+                return key
+    lower_item = item.lower()
+    keyword_groups = (
+        (("method", "approach", "work plan", "implementation"), ("method", "approach", "work plan", "implementation")),
+        (("capacity", "profile", "personnel", "team", "experience", "expert"), ("experience", "team", "expert", "profile", "personnel", "capacity")),
+        (("overall response", "adherence", "compliance", "understanding"), ("understanding", "assignment", "compliance", "response")),
+        (("quality", "risk"), ("quality", "risk", "assurance")),
+    )
+    for triggers, terms in keyword_groups:
+        if any(term in lower_item for term in triggers):
+            for key in prose:
+                label = f"{headings.get(key, '')} {key.replace('_', ' ')}".lower()
+                if any(term in label for term in terms):
+                    return key
+    terms = set(_sig_words(item))
     best_key, best_hits = "", 0
     for key in prose:
         label = f"{headings.get(key, '')} {key.replace('_', ' ')}"
