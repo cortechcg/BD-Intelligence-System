@@ -192,6 +192,18 @@ def _headings(sections: dict) -> dict[str, str]:
     return found
 
 
+def _mapped_section(item: str, prose: dict[str, str], headings: dict[str, str]) -> str:
+    """Choose the proposal section whose key or heading best names a criterion."""
+    terms = set(_sig_words(item))
+    best_key, best_hits = "", 0
+    for key in prose:
+        key_terms = set(_sig_words(key)) | set(_sig_words(headings.get(key, "")))
+        hits = len(terms & key_terms)
+        if hits > best_hits:
+            best_key, best_hits = key, hits
+    return best_key if best_hits else ""
+
+
 def _has_person_name(text: str) -> bool:
     source = text or ""
     for match in _NAME.finditer(source):
@@ -204,12 +216,13 @@ def _has_person_name(text: str) -> bool:
     return False
 
 
-def _cover(item: str, draft_norm: str) -> str:
-    """How much of an item's own words appear in the draft. Never upgrades a miss."""
+def _cover(item: str, draft_norm: str, target_norm: str | None = None) -> str:
+    """How much of an item's own words appear in its mapped draft section."""
+    target_norm = draft_norm if target_norm is None else target_norm
     words = _sig_words(item)
     if len(words) < 2:
         return "partial"
-    ratio = sum(1 for word in words if word in draft_norm) / len(words)
+    ratio = sum(1 for word in words if word in target_norm) / len(words)
     if ratio >= 0.6 and len(words) >= 3:
         return "met"
     if ratio >= 0.34:
@@ -367,7 +380,7 @@ def ground_requirements(raw: dict | None, tor_text: str, analysis: dict | None =
     }
 
 
-def _blank(submission_type: str, headline: str, *, status: str = BLOCKED, score=0.0) -> dict:
+def _blank(submission_type: str, headline: str, *, status: str = BLOCKED, score=None) -> dict:
     return {
         "status": status,
         "score": score,
@@ -578,16 +591,17 @@ def assemble_grade(
             score = 0.0
         score = max(0.0, min(100.0, float(score)))
         evidence = _clean(model.get("evidence"), 220)
-        if status == "met" and (not evidence or _squash(evidence) not in draft_norm):
+        section_key = str(model.get("section") or "")
+        if section_key not in prose:
+            section_key = _mapped_section(row["criterion"], prose, headings)
+        target_norm = _squash(prose[section_key]) if section_key else draft_norm
+        if status == "met" and (not evidence or _squash(evidence) not in target_norm):
             status = "partial"
             evidence = ""
         score = min(score, _STATUS_CAP[status])
-        section_key = str(model.get("section") or "")
-        if section_key not in prose:
-            section_key = ""
         if section_key and section_key in caps:
             score = min(score, caps[section_key])
-        if _EXPERIENCE.search(row["criterion"]) and not _YEAR.search(draft_norm):
+        if _EXPERIENCE.search(row["criterion"]) and not _YEAR.search(target_norm):
             score = min(score, 40.0)
             status = _worse(status, "partial")
             gaps.append(f"Past experience is not evidenced with a dated assignment: {row['criterion']}.")
@@ -736,7 +750,9 @@ def _compliance(requirements, model_compliance, draft_norm, prose, headings, gap
         model_status = str(model.get("status") or "").lower()
         if model_status not in _RANK:
             model_status = "met"
-        detected = _cover(item, draft_norm)
+        section_key = _mapped_section(item, prose, headings)
+        target_norm = _squash(prose[section_key]) if section_key else draft_norm
+        detected = _cover(item, draft_norm, target_norm)
         status = _worse(model_status, detected)
         if disqualifying and status != "met":
             status = "missing"
@@ -954,7 +970,7 @@ def grade_draft(
     if len(tor) < 200:
         return _blank(
             submission_type,
-            "Panel grade 0/100 (bar 70) — BLOCKED. The ToR text is too short to grade against.",
+            "Panel grade unavailable. The ToR text is too short to grade against.",
         )
     try:
         extracted = _complete_json(
@@ -976,7 +992,7 @@ def grade_draft(
         logger.warning(f"Panel grade failed closed: {type(exc).__name__}")
         return _blank(
             submission_type,
-            f"Panel grade 0/100 (bar {QUALITY_BAR:g}) — BLOCKED. "
+            "Grade error - not scored. "
             f"The panel grade could not be completed ({type(exc).__name__}).",
         )
     return assemble_grade(requirements, scored, sections, tor, submission_type)
@@ -1009,7 +1025,13 @@ def attach_panel_grade(
 def format_panel_report(grade: dict | None) -> str:
     """Plain-text report for the review email and the internal Word appendix."""
     grade = grade if isinstance(grade, dict) else {}
-    lines = [grade.get("headline") or "No panel grade is stored.", ""]
+    score = grade.get("score")
+    headline = grade.get("headline") or (
+        f"Panel grade {score:g}/100 — {grade.get('status') or 'BLOCKED'}."
+        if isinstance(score, (int, float)) and not isinstance(score, bool)
+        else "Grade error - not scored"
+    )
+    lines = [headline, ""]
     lines.append("Critical gaps to fix before submission")
     gaps = grade.get("critical_gaps") or []
     if not gaps:
@@ -1038,7 +1060,7 @@ def format_panel_report(grade: dict | None) -> str:
         if not isinstance(row, dict):
             continue
         mark = row.get("score")
-        shown = f"{mark}/100" if isinstance(mark, (int, float)) and not isinstance(mark, bool) else "not scored"
+        shown = f"{mark}/100" if isinstance(mark, (int, float)) and not isinstance(mark, bool) else "Grade error - not scored"
         lines.append(f"{row.get('heading') or row.get('key')} — {shown}")
         if row.get("meets"):
             lines.append("Meets: " + "; ".join(row["meets"]))
@@ -1056,9 +1078,9 @@ def format_panel_report(grade: dict | None) -> str:
         weight = ""
         if isinstance(row.get("weight"), (int, float)) and not isinstance(row.get("weight"), bool):
             weight = f"weight {row['weight']:g} — "
-        lines.append(
-            f"{row.get('criterion')} — {weight}{row.get('score')}/100 — {row.get('status')}"
-        )
+        value = row.get("score")
+        shown = f"{value:g}/100" if isinstance(value, (int, float)) and not isinstance(value, bool) else "Grade error - not scored"
+        lines.append(f"{row.get('criterion')} — {weight}{shown} — {row.get('status')}")
         if row.get("gap"):
             lines.append(str(row["gap"]))
     if not grade.get("criteria"):

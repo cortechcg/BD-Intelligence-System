@@ -1584,7 +1584,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
         if nv:
             strip_note = (
                 f"{nv} named past-work claim"
-                f"{'s' if nv != 1 else ''} tagged [NOT VERIFIED] in the draft."
+                f"{'s' if nv != 1 else ''} tagged [TO CONFIRM] in the draft."
             )
         elif ins:
             strip_note = (
@@ -1754,24 +1754,18 @@ def send_proposal_email(opportunity_result: dict) -> None:
         ))
     gate = proposal.get("quality_gate") if isinstance(proposal.get("quality_gate"), dict) else {}
     gate_blocked = gate.get("status") != "READY"
-    gate_score = gate.get("score")
     panel = proposal.get("panel_grade") if isinstance(proposal.get("panel_grade"), dict) else {}
     panel_status = str(panel.get("status") or "")
     panel_score = panel.get("score")
-    use_panel = (
-        panel_status in ("READY", "BLOCKED")
-        and isinstance(panel_score, (int, float))
-        and not isinstance(panel_score, bool)
-    )
-    if use_panel:
-        gate_blocked = gate_blocked or panel_status != "READY"
-        gate_score = panel_score
+    use_panel = bool(panel)
+    gate_blocked = panel_status != "READY"
+    panel_verdict = (f"{_whole(panel_score)}/100" if isinstance(panel_score, (int, float)) and not isinstance(panel_score, bool) else "Grade error - not scored")
     review_items.insert(0, (
         "Quality gate",
-        str(gate.get("headline") or "No quality gate result is stored; treat this draft as BLOCKED."),
+        "Internal quality gate diagnostics only.",
     ))
     if use_panel:
-        review_items.insert(0, ("Panel grade", str(panel.get("headline") or "")))
+        review_items.insert(0, ("Panel grade", str(panel.get("headline") or "Panel grade unavailable")))
         for gap in (panel.get("critical_gaps") or [])[:6]:
             review_items.append(("Fix before submission", str(gap)))
     if alignment_headline:
@@ -1782,7 +1776,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
         review_items.append((
             "Claims",
             f"{nv} named past-work claim{'s' if nv != 1 else ''} tagged "
-            "[NOT VERIFIED] in the draft. Check each against the corpus "
+            "[TO CONFIRM] in the draft. Check each against the corpus "
             "before anything is sent to a client.",
         ))
     improvement = quality.get("one_improvement") if quality else None
@@ -1865,7 +1859,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
             g_sub = _html(f"{ver} verified · {ins} insufficient")
         else:
             g_label, g_value, g_color = "Claims verified", str(ver), "#28a745"
-            g_sub = _html("no named past-work claims tagged [NOT VERIFIED]")
+            g_sub = _html("no named past-work claims tagged [TO CONFIRM]")
     else:
         g_label, g_value, g_color = "Ceiling (internal)", _html(budget_cap_str), "#1F3864"
         g_sub = "do not copy into the technical/EOI"
@@ -1971,7 +1965,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
     else:
         preheader = (
             f"Technical draft · {client} · deadline {deadline_bit} · "
-            f"score {_whole(score)}/100 · not sent"
+            f"{panel_verdict} panel grade · not sent"
         )
     nav_items = [
         ("c-decision", "Decision"),
@@ -2232,15 +2226,10 @@ def send_proposal_email(opportunity_result: dict) -> None:
             f"Score: {_whole(score)}/100 | WATCH"
         )
     else:
-        # The quality gate, not the bid score, says whether the draft is ready.
-        verdict = (
-            f"BLOCKED quality {_whole(gate_score)}/100"
-            if gate_blocked
-            else f"READY FOR REVIEW quality {_whole(gate_score)}/100"
-        )
+        verdict = f"{'BLOCKED' if gate_blocked else 'READY FOR REVIEW'} panel {panel_verdict}"
         subject = (
             f"{verdict} | {doc_label}: {_subject_text(title)[:50]} | "
-            f"Deadline: {safe_deadline_subject} | Bid score: {_whole(score)}/100"
+            f"Deadline: {safe_deadline_subject}"
         )
 
     if _send_email(subject, html, attachment_path=docx_path):

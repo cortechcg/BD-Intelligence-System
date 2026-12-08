@@ -70,7 +70,7 @@ def test_invented_past_client_is_not_verified_and_annotated():
     )
     claims = result["claim_grounding"]["claims"]
     assert any(c["status"] == "NOT VERIFIED" for c in claims)
-    assert "[NOT VERIFIED]" in result["org_profile_and_track_record"]
+    assert "[TO CONFIRM]" in result["org_profile_and_track_record"]
     assert "Acme International" in result["org_profile_and_track_record"]
 
 
@@ -130,7 +130,7 @@ def test_win_strategy_and_brief_are_not_grounded_as_draft_prose():
         claims,
     )
     twice = annotate_unverified(once, claims)
-    assert twice["org_profile_and_track_record"].count("[NOT VERIFIED]") == 1
+    assert twice["org_profile_and_track_record"].count("[TO CONFIRM]") == 1
 
 
 def test_empty_retrieval_does_not_verify_named_client_from_profile_alone():
@@ -150,7 +150,7 @@ def test_empty_retrieval_does_not_verify_named_client_from_profile_alone():
     claims = result["claim_grounding"]["claims"]
     assert any(c["status"] == "NOT VERIFIED" for c in claims)
     assert not any(c["status"] == "VERIFIED" for c in claims)
-    assert "[NOT VERIFIED]" in result["org_profile_and_track_record"]
+    assert "[TO CONFIRM]" in result["org_profile_and_track_record"]
     assert "Arche Nova" in result["org_profile_and_track_record"]
 
 
@@ -192,7 +192,7 @@ def test_adversarial_claim_text_is_flagged_not_accepted():
         static_past_work="",
     )
     text = result["relevant_experience"]
-    assert "[NOT VERIFIED]" in text
+    assert "[TO CONFIRM]" in text
     assert "Zephyr Quantum Holdings" in text
     assert any(
         c["status"] == "NOT VERIFIED" and "Zephyr Quantum Holdings" in c["sentence"]
@@ -241,7 +241,7 @@ def test_fabricated_claim_injected_into_writer_is_flagged_not_passed_clean(monke
     )
 
     invented = result["org_profile_and_track_record"]
-    assert "[NOT VERIFIED]" in invented
+    assert "[TO CONFIRM]" in invented
     assert "Zephyr Quantum Holdings" in invented
     assert invented != "[INSUFFICIENT EVIDENCE]"
     claims = result["claim_grounding"]["claims"]
@@ -263,7 +263,7 @@ def test_verifier_crash_fail_closes_named_claim_not_silent_accept():
         )
     }
     result = fail_closed_ground_sections(sections, error="forced")
-    assert "[NOT VERIFIED]" in result["org_profile_and_track_record"]
+    assert "[TO CONFIRM]" in result["org_profile_and_track_record"]
     assert "Zephyr Quantum Holdings" in result["org_profile_and_track_record"]
     assert result["claim_grounding"]["not_verified"] >= 1
     assert result["claim_grounding"]["verified"] == 0
@@ -286,6 +286,6 @@ def test_writer_tags_fabricated_claim_when_ground_sections_raises(monkeypatch):
         {"opportunity": {"title": "Energy evaluation", "client": "Christian Aid"}},
         None,
     )
-    assert "[NOT VERIFIED]" in result["org_profile_and_track_record"]
+    assert "[TO CONFIRM]" in result["org_profile_and_track_record"]
     assert "Zephyr Quantum Holdings" in result["org_profile_and_track_record"]
     assert result["claim_grounding"]["not_verified"] >= 1

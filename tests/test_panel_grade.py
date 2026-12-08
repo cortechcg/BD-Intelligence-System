@@ -342,7 +342,8 @@ def test_a_model_failure_blocks_without_raising(monkeypatch):
     monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
     grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
     assert grade["status"] == BLOCKED
-    assert grade["score"] == 0
+    assert grade["score"] is None
+    assert "Grade error - not scored" in format_panel_report(grade)
 
 
 def test_spend_cap_is_not_swallowed(monkeypatch):
@@ -390,7 +391,7 @@ def test_email_uses_the_panel_score_and_shows_the_gaps(monkeypatch):
             "panel_grade": grade,
         },
     })
-    assert sent["subject"].startswith(f"BLOCKED quality {int(MANDATORY_CAP)}/100")
+    assert sent["subject"].startswith(f"BLOCKED panel {int(MANDATORY_CAP)}/100")
     assert "READY FOR REVIEW" not in sent["subject"]
     assert "signed declaration" in sent["content"]
     assert "Compliance checklist" in sent["content"]
@@ -440,7 +441,7 @@ def test_a_ready_panel_score_is_the_number_in_the_subject(monkeypatch):
             "panel_grade": grade,
         },
     })
-    assert sent["subject"].startswith("READY FOR REVIEW quality 88/100")
+    assert sent["subject"].startswith("READY FOR REVIEW panel 88/100")
 
 
 def test_dashboard_detail_shows_the_panel_gaps():
