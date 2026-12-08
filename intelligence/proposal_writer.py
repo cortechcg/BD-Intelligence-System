@@ -487,13 +487,19 @@ def _enforce_quality_gate(
     try:
         from intelligence.tor_compliance import check_tor_compliance
         breakdown = sections.get("tor_breakdown") or {}
+        from intelligence.tor_compliance import rebuild_criterion_owners
+        breakdown = rebuild_criterion_owners(sections, breakdown)
+        sections["tor_breakdown"] = breakdown
         sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
         sections = quality_gate.enforce(sections, analysis, repair=repair)
         if sections.get("tor_compliance", {}).get("over_length") and system_blocks is not None:
-            sections = _condense_to_length(sections, breakdown, analysis, system_blocks)
-            sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
-            if sections["tor_compliance"].get("over_length"):
+            for _ in range(2):
                 sections = _condense_to_length(sections, breakdown, analysis, system_blocks)
+                sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
+                if not sections["tor_compliance"].get("over_length"):
+                    break
+            if sections["tor_compliance"].get("over_length"):
+                _deterministic_length_trim(sections, breakdown)
         sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
     except DraftingError:
         raise
@@ -538,6 +544,32 @@ def _condense_to_length(sections, breakdown, analysis, system_blocks):
         )
         todo = {"blockers": [{"kind": "length", "text": instruction}], "criteria": []}
         sections[key] = _rewrite_section_for_gate(key, current, todo, analysis or {}, system_blocks or [])
+    return sections
+
+
+def _deterministic_length_trim(sections, breakdown):
+    from intelligence.tor_compliance import check_tor_compliance
+    limit = breakdown.get("length_limit_words")
+    if not limit:
+        return sections
+    protected = re.compile(r"cover.?letter|signature|work.?plan|methodology|timeline|form|attachment|annex|declaration", re.I)
+    def words():
+        return check_tor_compliance(sections, breakdown)["word_count"]
+    while words() > int(limit):
+        candidates = []
+        for key, value in sections.items():
+            if key in DRAFT_META_KEYS or not isinstance(value, str) or protected.search(key.replace("_", " ")):
+                continue
+            paragraphs = value.splitlines()
+            for i, paragraph in enumerate(paragraphs):
+                if i == 0 or not paragraph.strip() or paragraph.lstrip().startswith(("#", "|")):
+                    continue
+                candidates.append((len(paragraph.split()), len(value.split()), key, i, paragraphs))
+        if not candidates:
+            break
+        _size, _section_size, key, index, paragraphs = max(candidates)
+        del paragraphs[index]
+        sections[key] = "\n".join(paragraphs)
     return sections
 
 

@@ -659,6 +659,9 @@ def run_draft_stage(ctx: OpportunityContext, deps: StageDeps) -> OpportunityCont
 
     # Final grade only. The writer has already finished; this does not rewrite it.
     try:
+        from intelligence.tor_compliance import rebuild_criterion_owners
+        breakdown = ctx.proposal_sections.get("tor_breakdown") or {}
+        ctx.proposal_sections["tor_breakdown"] = rebuild_criterion_owners(ctx.proposal_sections, breakdown)
         graded = deps.grade_panel(
             ctx.proposal_sections,
             tor_text=ctx.full_text,

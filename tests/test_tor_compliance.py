@@ -74,3 +74,24 @@ def test_breakdown_maps_criterion_names_to_actual_outline_keys():
         "sections": [{"key": "key_experts", "heading": "Resources in Staff"}],
     }, {}, "EOI")
     assert breakdown["criterion_owners"] == {"Technical and managerial capability": "key_experts"}
+
+
+def test_rebuild_owners_uses_actual_unicef_drafted_section_keys():
+    from intelligence.tor_compliance import rebuild_criterion_owners
+    keys = ["cover_letter", "understanding_of_the_assignment_purpose_objectives",
+            "detailed_methodology_implementation_plan_tentative", "experience_similar_work_with_references_recommenda",
+            "quality_assurance_mechanism_and_risk_mitigation_me", "example_of_similar_projects_done"]
+    criteria = ["Overall Response", "Proposed methodology and approach", "Technical capacity (company profile and key personnel)",
+                "Quality assurance and risk mitigation", "Safeguarding and PSEA"]
+    sections = {k: "draft text" for k in keys}
+    sections["section_order"] = keys
+    breakdown = rebuild_criterion_owners(sections, {"evaluation_criteria": [{"name": c} for c in criteria]})
+    assert all(breakdown["criterion_owners"].get(c) in keys for c in criteria)
+
+
+def test_deterministic_length_fallback_drops_nonfirst_prose_paragraphs():
+    sections = {"largest": "Opening paragraph stays.\n" + "Remove this paragraph. " * 20 + "\nAnother removable paragraph.",
+                "methodology": "Protected methodology. " * 30}
+    proposal_writer._deterministic_length_trim(sections, {"length_limit_words": 10})
+    assert sections["largest"].startswith("Opening paragraph stays.")
+    assert sections["methodology"].startswith("Protected methodology.")
