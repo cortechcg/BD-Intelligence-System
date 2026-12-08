@@ -487,7 +487,7 @@
   <section class="panel decision">
     <div>
       <h2 class="decision__title" id="h-stage-5">Read this draft, then record the decision</h2>
-      <p class="decision__text">Nothing here is sent to the client. Mark it reviewed, won, or lost after you have read it. Claims that could not be matched stay tagged [NOT VERIFIED].</p>
+      <p class="decision__text">Nothing here is sent to the client. Mark it reviewed, won, or lost after you have read it. Claims that could not be matched stay tagged [TO CONFIRM].</p>
       <p class="decision__meta">{{ d.section_keys | length }} sections stored: {{ d.section_keys | join(", ") }}.</p>
     </div>
     <div class="decision__actions">
@@ -608,33 +608,28 @@
       <div class="tile__sub">How closely this matches Cortech</div>
     </div>
     <div class="tile">
-      <div class="tile__label">Requirement alignment</div>
-      <div class="tile__value">
-        {% if d.requirement_alignment and d.requirement_alignment.criteria_score_percent is not none and d.requirement_alignment.criteria_weights_stated %}{{ d.requirement_alignment.criteria_score_percent }}<span class="tile__unit">/ 100</span>{% else %}n/a{% endif %}
-      </div>
-      <div class="tile__sub">{{ (d.requirement_alignment.rows | length) if (d.requirement_alignment and d.requirement_alignment.rows) else 0 }} requirements checked</div>
-    </div>
-    <div class="tile">
-      <div class="tile__label">Draft self-score</div>
-      <div class="tile__value">
-        {% if qs and qs.get("overall_score") is not none %}{{ qs.get("overall_score") }}<span class="tile__unit">/ 100</span>{% else %}n/a{% endif %}
-      </div>
-      <div class="tile__sub">{% if qs and qs.get("weakest_section") %}Weakest: {{ qs.get("weakest_section") | truncate(34, True) }}{% else %}From the quality check{% endif %}</div>
+      <div class="tile__label">Panel grade</div>
+      <div class="tile__value">{% if d.panel_grade and d.panel_grade.score is not none %}{{ d.panel_grade.score|round(0, 'common')|int }}<span class="tile__unit">/ 100</span>{% else %}Grade error - not scored{% endif %}</div>
+      <div class="tile__sub">{% if d.panel_grade and d.panel_grade.score is not none %}{{ "READY FOR REVIEW" if d.panel_grade.status == "READY" else "BLOCKED" }} panel{% else %}Grade error - not scored{% endif %}</div>
     </div>
   </div>
 
   {% if d.has_draft and d.quality_gate %}
   {% set qg = d.quality_gate %}
   <section class="panel" id="quality-gate" aria-labelledby="h-gate">
-    <div class="band {% if qg.status == 'READY' %}band--info{% else %}band--critical{% endif %} band--wide" role="status">
+    <div class="band {% if d.panel_grade %}band--warn{% elif qg.status == 'READY' %}band--info{% else %}band--critical{% endif %} band--wide" role="status">
+      {% if d.panel_grade %}
+      <strong>Superseded diagnostic</strong> — not the submission score.
+      {% else %}
       <strong>{{ "READY FOR REVIEW" if qg.status == "READY" else "BLOCKED — not ready" }}</strong> · {{ qg.headline }}
+      {% endif %}
     </div>
     <div class="panel__head">
       <div>
         <h3 class="panel__title" id="h-gate">Quality gate</h3>
         <p class="panel__desc">{{ qg.criteria_note or "" }} A criterion resting on [INSUFFICIENT EVIDENCE], a placeholder or an unverified claim earns zero. Below {{ qg.bar or 70 }}/100, or with any blocker, the draft is BLOCKED.</p>
       </div>
-      <span class="panel__note">{% if qg.score is not none %}{{ qg.score }} / 100 · bar {{ qg.bar or 70 }}{% else %}n/a{% endif %}{% if qg.repair_rounds %} · {{ qg.repair_rounds }} repair round(s){% endif %}</span>
+      <span class="panel__note">Internal diagnostic · {{ qg.repair_rounds or 0 }} repair round(s)</span>
     </div>
     {% if qg.blockers %}
     <div class="table-wrap table-wrap--flush">
@@ -651,18 +646,18 @@
   </section>
   {% endif %}
 
-  {% if d.has_draft and d.panel_grade and d.panel_grade.status in ("READY", "BLOCKED") %}
-  {% set pg = d.panel_grade %}
+  {% if d.has_draft %}
+  {% set pg = d.panel_grade or {} %}
   <section class="panel" id="panel-grade" aria-labelledby="h-panel">
     <div class="band {% if pg.status == 'READY' %}band--info{% else %}band--critical{% endif %} band--wide" role="status">
-      <strong>{{ "READY FOR REVIEW" if pg.status == "READY" else "BLOCKED — not ready" }}</strong> · {{ pg.headline }}
+      <strong>{{ "READY FOR REVIEW" if pg.status == "READY" else "BLOCKED — not ready" }}</strong> · {{ pg.headline or "Panel grade unavailable" }}
     </div>
     <div class="panel__head">
       <div>
         <h3 class="panel__title" id="h-panel">Evaluation panel grade</h3>
         <p class="panel__desc">{{ pg.criteria_note }} Read against the full ToR. A missing mandatory item caps the score and blocks submission.</p>
       </div>
-      <span class="panel__note">{% if pg.score is not none %}{{ pg.score }} / 100 · bar {{ pg.bar or 70 }}{% else %}n/a{% endif %}</span>
+      <span class="panel__note">{% if pg.score is not none %}{{ pg.score }} / 100 · bar {{ pg.bar or 70 }}{% else %}Grade error - not scored{% endif %}</span>
     </div>
     {% if pg.critical_gaps %}
     <div class="stack" style="margin:0 0 16px">
@@ -737,7 +732,7 @@
         <h3 class="panel__title" id="h-align">Requirement alignment</h3>
         <p class="panel__desc">{{ d.requirement_alignment.headline }} A requirement counts only when its own words sit in the cited section.</p>
       </div>
-      <span class="panel__note">{% if d.requirement_alignment.criteria_score_percent is not none and d.requirement_alignment.criteria_weights_stated %}{{ d.requirement_alignment.criteria_score_percent }}% · bar {{ d.requirement_alignment.criteria_bar_percent or 80 }}%{% else %}{{ d.requirement_alignment.criteria_addressed or 0 }} of {{ d.requirement_alignment.criteria_total or 0 }}{% endif %}</span>
+      <span class="panel__note">{{ d.requirement_alignment.criteria_addressed or 0 }} of {{ d.requirement_alignment.criteria_total or 0 }} requirements · diagnostic only</span>
     </div>
     {% if d.requirement_alignment.rows %}
     <div class="table-wrap table-wrap--flush">
@@ -764,10 +759,10 @@
   <section class="panel" aria-labelledby="h-committee">
     <div class="panel__head">
       <div>
-        <h3 class="panel__title" id="h-committee">Simulated internal reading of uploaded final</h3>
-        <p class="panel__desc">{{ committee.warning }} The pass mark is {{ committee.bar_percent }}% of the weighted criteria.</p>
+        <h3 class="panel__title" id="h-committee">{% if d.panel_grade %}Superseded committee reading{% else %}Simulated internal reading{% endif %}</h3>
+        <p class="panel__desc">{% if d.panel_grade %}Not the submission score. {% endif %}{{ committee.warning }}</p>
       </div>
-      <span class="panel__note">{% if committee.score_percent is not none %}{{ committee.score_percent }}%{% if committee.points_short %} · {{ committee.points_short }} points short{% endif %}{% else %}Not scored{% endif %}</span>
+      <span class="panel__note">{% if d.panel_grade %}not the submission score{% elif committee.score_percent is not none %}{{ committee.score_percent }}%{% if committee.points_short %} · {{ committee.points_short }} points short{% endif %}{% else %}Not scored{% endif %}</span>
     </div>
     <div class="table-wrap table-wrap--flush">
       <table class="table">
@@ -808,7 +803,7 @@
         </ul>
         {% endif %}
       {% else %}
-        <p class="muted">Anything that cannot be traced stays tagged <code>[NOT VERIFIED]</code>.</p>
+        <p class="muted">Anything that cannot be traced stays tagged <code>[TO CONFIRM]</code>.</p>
       {% endif %}
     </section>
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -41,7 +42,8 @@ PAGES = "The complete proposal shall not exceed 2 pages. Proposals exceeding thi
 
 
 def _draft(text: str | None = None) -> dict:
-    return {"methodology": text or (EVIDENCE + " The work plan follows the same questionnaire.")}
+    body = text or (EVIDENCE + " The work plan follows the same questionnaire.")
+    return {"methodology": body, "work_plan": body}
 
 
 def _raw_criteria(*, second_weight: bool = True) -> dict:
@@ -176,14 +178,16 @@ def test_an_invented_mandatory_item_is_ignored():
     assert not any(row["kind"] == "mandatory" for row in grade["compliance"])
 
 
-def test_met_without_a_sentence_from_the_draft_is_only_partial():
+def test_met_without_a_sentence_from_the_assigned_section_is_not_met():
     model = _generous()
     model["criteria"][0]["evidence"] = "This sentence was never written in the draft."
     model["criteria"][0]["score"] = 100
     grade = _grade(_raw_criteria(), model)
     row = grade["criteria"][0]
-    assert row["status"] == "partial"
-    assert row["score"] <= 60
+    assert row["section"] == "methodology"
+    assert row["status"] == "missing"
+    assert row["evidence"] == ""
+    assert row["score"] <= 20
 
 
 def test_generic_text_and_a_section_miss_are_reported():
@@ -342,7 +346,8 @@ def test_a_model_failure_blocks_without_raising(monkeypatch):
     monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
     grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
     assert grade["status"] == BLOCKED
-    assert grade["score"] == 0
+    assert grade["score"] is None
+    assert "Grade error - not scored" in format_panel_report(grade)
 
 
 def test_spend_cap_is_not_swallowed(monkeypatch):
@@ -390,7 +395,7 @@ def test_email_uses_the_panel_score_and_shows_the_gaps(monkeypatch):
             "panel_grade": grade,
         },
     })
-    assert sent["subject"].startswith(f"BLOCKED quality {int(MANDATORY_CAP)}/100")
+    assert sent["subject"].startswith(f"BLOCKED panel {int(MANDATORY_CAP)}/100")
     assert "READY FOR REVIEW" not in sent["subject"]
     assert "signed declaration" in sent["content"]
     assert "Compliance checklist" in sent["content"]
@@ -440,7 +445,44 @@ def test_a_ready_panel_score_is_the_number_in_the_subject(monkeypatch):
             "panel_grade": grade,
         },
     })
-    assert sent["subject"].startswith("READY FOR REVIEW quality 88/100")
+    assert sent["subject"].startswith("READY FOR REVIEW panel 88/100")
+
+
+def test_unscored_panel_grade_is_never_rendered_as_zero_and_missing_grade_does_not_use_gate(monkeypatch):
+    from intelligence.panel_grade import format_panel_report
+
+    unscored = {"score": None, "status": "ERROR", "headline": ""}
+    report = format_panel_report(unscored)
+    assert "Grade error - not scored" in report
+    assert "0/100" not in report
+
+    sent = {}
+    monkeypatch.setattr(email_report, "build_proposal_docx", lambda *args: None)
+    monkeypatch.setattr(
+        email_report, "_send_email",
+        lambda subject, content, attachment_path=None: sent.update(subject=subject, content=content) or True,
+    )
+    base = {
+        "title": "Baseline study", "client": "SOS", "deadline": "2099-12-01", "score": 80,
+        "recommendation": "BID", "source_url": "https://example.org/t",
+        "analysis": {"opportunity": {}, "bid_analysis": {}}, "matched_team": {"matched_team": {}},
+        "budget": {},
+    }
+    base["proposal_sections"] = {
+        "methodology": EVIDENCE,
+        "quality_gate": {"status": READY, "score": 100, "headline": "Quality 100/100 — READY."},
+        "panel_grade": unscored,
+    }
+    email_report.send_proposal_email(base)
+    assert "Grade error - not scored" in sent["content"]
+    assert not re.search(r"(?<![0-9])0/100", sent["content"])
+    assert "Quality 100/100 — READY." not in sent["content"]
+
+    sent.clear()
+    base["proposal_sections"].pop("panel_grade")
+    email_report.send_proposal_email(base)
+    assert "Quality 100/100 — READY." not in sent["content"]
+    assert "Grade error - not scored" not in sent["content"]
 
 
 def test_dashboard_detail_shows_the_panel_gaps():
@@ -500,3 +542,80 @@ def test_panel_block_stops_release_even_when_the_diagnostic_gate_is_ready():
     assert any("42/100" in message for message in messages)
     assert any("signed declaration" in message for message in messages)
     assert pack["release_ready"] is False
+
+
+def test_core_business_is_checked_in_the_firm_profile_not_eligibility():
+    tor = (
+        "Core business of the firm is weighted 100 percent of the shortlisting score. "
+        "Eligibility documents are listed separately."
+    )
+    raw = {"evaluation_criteria": [{
+        "criterion": "Core business",
+        "weight_percent": 100,
+        "weight_stated": True,
+        "weight_quote": "Core business of the firm is weighted 100 percent of the shortlisting score.",
+    }]}
+    sections = {
+        "eligibility": "Our core business is consulting and we meet every eligibility rule for this donor.",
+        "firm_profile": "Cortech Consulting Group is registered in Nairobi and works across East Africa.",
+    }
+    model = {
+        "sections": [{"key": "eligibility", "score": 90, "meets": [], "misses": [], "fixes": [
+            'Keep the line "Our core business is consulting" in eligibility.',
+        ]}],
+        "criteria": [{
+            "criterion": "Core business",
+            "score": 90,
+            "status": "met",
+            "evidence": "Our core business is consulting and we meet every eligibility rule for this donor.",
+            "section": "eligibility",
+            "gap": 'Eligibility already says "Our core business is consulting".',
+        }],
+        "compliance": [],
+        "critical_gaps": [],
+    }
+    grade = assemble_grade(ground_requirements(raw, tor, None), model, sections, tor, "EOI")
+    row = grade["criteria"][0]
+    assert row["section"] == "firm_profile"
+    assert row["status"] == "missing"
+    assert "Our core business is consulting" not in row["gap"]
+    assert "eligibility" in " ".join(grade["critical_gaps"]).lower()
+    assert "section firm_profile" in format_panel_report(grade)
+
+
+def test_a_fix_that_quotes_missing_text_is_replaced():
+    model = _generous(90)
+    model["criteria"][0]["gap"] = 'The methodology still says "unicorn bid" and must be rewritten.'
+    model["sections"][0]["fixes"] = [
+        'Delete "the committee loved our previous unicorn bid" from this section now.',
+    ]
+    grade = _grade(_raw_criteria(), model)
+    blob = grade["criteria"][0]["gap"] + " " + " ".join(grade["sections"][0]["fixes"])
+    assert "unicorn" not in blob
+    assert "saved text" in blob
+
+
+def test_a_missing_panel_score_is_not_shown_as_zero(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(email_report, "build_proposal_docx", lambda *args: None)
+    monkeypatch.setattr(
+        email_report, "_send_email",
+        lambda subject, content, attachment_path=None: sent.update(subject=subject, content=content) or True,
+    )
+    email_report.send_proposal_email({
+        "title": "Diakonia study", "client": "Diakonia", "deadline": "2099-12-01", "score": 76,
+        "recommendation": "BID", "source_url": "https://example.org/t",
+        "analysis": {"opportunity": {}, "bid_analysis": {}},
+        "matched_team": {"matched_team": {}},
+        "budget": {},
+        "proposal_sections": {
+            "methodology": EVIDENCE,
+            "quality_score": {"overall_score": 45},
+            "quality_gate": {"status": "BLOCKED", "score": 0, "headline": "Quality 0/100 — BLOCKED.", "rows": []},
+            "panel_grade": {"status": "BLOCKED", "score": None, "headline": "Grade error - not scored"},
+        },
+    })
+    assert sent["subject"].startswith("BLOCKED panel Grade error - not scored")
+    assert "quality 0/100" not in sent["subject"]
+    assert "45/100" not in sent["content"]
+    assert "Superseded drafting self-score" in sent["content"]

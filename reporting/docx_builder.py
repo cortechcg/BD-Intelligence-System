@@ -392,7 +392,7 @@ def build_proposal_docx(
         logger.warning("build_proposal_docx: no sections had content — file will be nearly empty")
 
     grade = sections.get("panel_grade") if isinstance(sections.get("panel_grade"), dict) else None
-    if grade and grade.get("status") in ("READY", "BLOCKED"):
+    if isinstance(grade, dict):
         from intelligence.panel_grade import format_panel_report
 
         doc.add_page_break()
@@ -404,7 +404,7 @@ def build_proposal_docx(
             "This page is for Cortech review only. Remove it before anything is sent to the client."
         )
         note_run.italic = True
-        _write_markdown_content(doc, format_panel_report(grade))
+        _write_markdown_content(doc, format_panel_report(grade) if grade else "Panel grade unavailable\n")
 
     safe_title = "".join(
         c for c in opportunity.get("title", "proposal") if c.isalnum() or c in " -_"

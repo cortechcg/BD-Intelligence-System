@@ -179,6 +179,7 @@ def test_the_clients_own_numbering_is_allowed():
 def test_repair_then_rescore_reaches_ready():
     sections = _clean_sections()
     sections["methodology"] += "\n\nSample: [INSUFFICIENT EVIDENCE]."
+    original_score = qg.score_draft(sections, _analysis())["score"]
     calls = []
 
     def repair(current, gate):
@@ -186,10 +187,32 @@ def test_repair_then_rescore_reaches_ready():
         current["methodology"] = current["methodology"].replace("Sample: [INSUFFICIENT EVIDENCE].", "")
         return current
 
+    original_score = qg.score_draft(sections, _analysis())["score"]
     out = qg.enforce(sections, _analysis(), repair=repair)
     assert len(calls) == 1
     assert out["quality_gate"]["status"] == qg.READY
     assert out["quality_gate"]["score_history"] == [40.0, 100.0]
+    assert out["quality_gate"]["repair_rounds"] == 1
+
+
+def test_repair_that_lowers_score_reverts_and_stops():
+    sections = _clean_sections()
+    sections["methodology"] += "\n\nSample: [INSUFFICIENT EVIDENCE]."
+    original_score = qg.score_draft(sections, _analysis())["score"]
+    calls = []
+
+    def repair(current, gate):
+        calls.append(1)
+        current["team_section"] = "Unrelated text with no evaluation criterion coverage.\n\nXXX placeholder"
+        return current
+
+    out = qg.enforce(sections, _analysis(), repair=repair)
+    assert calls == [1]
+    assert "XXX placeholder" not in out["team_section"]
+    assert out["methodology"].endswith("Sample: [INSUFFICIENT EVIDENCE].")
+    assert out["quality_gate"]["score"] == original_score
+    assert out["quality_gate"]["score_history"][0] == original_score
+    assert out["quality_gate"]["score_history"][1] < original_score
     assert out["quality_gate"]["repair_rounds"] == 1
 
 
@@ -233,14 +256,14 @@ def _send(monkeypatch, gate):
 
 def test_email_subject_says_blocked_below_the_bar(monkeypatch):
     sent = _send(monkeypatch, {"status": "BLOCKED", "score": 52, "headline": "Quality 52/100 (bar 70) — BLOCKED."})
-    assert sent["subject"].startswith("BLOCKED quality 52/100")
+    assert sent["subject"].startswith("BLOCKED panel Panel grade unavailable")
     assert "READY" not in sent["subject"]
-    assert "Quality 52/100 (bar 70)" in sent["content"]
+    assert "Internal quality gate diagnostics only" in sent["content"]
 
 
 def test_email_subject_says_ready_only_when_the_gate_passed(monkeypatch):
     sent = _send(monkeypatch, {"status": "READY", "score": 91, "headline": "Quality 91/100 (bar 70) — READY."})
-    assert sent["subject"].startswith("READY FOR REVIEW quality 91/100")
+    assert sent["subject"].startswith("BLOCKED panel Panel grade unavailable")
 
 
 def test_email_without_a_gate_result_is_blocked(monkeypatch):

@@ -673,7 +673,7 @@ def run_draft_stage(ctx: OpportunityContext, deps: StageDeps) -> OpportunityCont
         logger.warning(f"  Panel grade failed closed: {type(exc).__name__}")
         ctx.proposal_sections["panel_grade"] = {
             "status": "BLOCKED",
-            "score": 0,
+            "score": None,
             "bar": 70,
             "headline": "Panel grade could not be completed; treat this draft as BLOCKED.",
             "critical_gaps": ["The panel grade did not finish. Do not treat the draft as ready."],
