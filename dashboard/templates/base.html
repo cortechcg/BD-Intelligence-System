@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="{{ static_base }}/type.css?v={{ static_v }}">
 <link rel="stylesheet" href="{{ static_base }}/design-system.css?v={{ static_v }}">
 <link rel="stylesheet" href="{{ static_base }}/theme.css?v={{ static_v }}">
+<link rel="stylesheet" href="{{ static_base }}/mobile.css?v={{ static_v }}">
 </head>
 <body{% if poll_ms %} data-poll-ms="{{ poll_ms }}"{% endif %}>
 <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -26,7 +27,10 @@
 {% set active_stage = 5 if d_drafted else (4 if d_scored else (3 if (has_d or (job is defined and job)) else 2)) %}
 
 <div class="app-shell">
-<aside class="sidenav" aria-label="Workspace navigation and active tenders">
+<aside class="sidenav" id="workspace-nav" aria-label="Workspace navigation and active tenders">
+  <button type="button" class="nav-close" aria-label="Close navigation">
+    <span class="nav-close__x" aria-hidden="true"></span>
+  </button>
   <a class="masthead__brand" href="{{ url_queue }}" aria-label="{{ product_name or 'Cortech BD' }}, bid desk">
     <span class="brand-lockup">
       <img class="brand-logo" src="{{ static_base }}/brand/cortech-logo.png" alt="" width="132" height="49" decoding="async">
@@ -103,10 +107,14 @@
     <p class="sidenav__guard"><strong>Human review stays in the loop</strong>Every draft is reviewed and approved by your team before it leaves Cortech.</p>
   </div>
 </aside>
+<div class="nav-scrim" hidden></div>
 
 <div class="app-main">
 <header class="masthead">
   <div class="masthead__in">
+    <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="workspace-nav" aria-label="Open navigation">
+      <span class="nav-toggle__bars" aria-hidden="true"></span>
+    </button>
     <div class="masthead__context">
       <span class="masthead__context-label">Bid intelligence</span>
          <span class="masthead__context-title">{% if view == 'live' %}Live tenders{% elif view == 'portfolio' %}Portfolio overview{% elif view == 'track' %}Track record{% elif view == 'library' %}Knowledge Library{% elif view == 'data' %}Data library{% elif view == 'sources' %}Procurement sources{% elif has_d %}Opportunity workspace{% elif job is defined and job %}Run monitor{% else %}Opportunity pipeline{% endif %}</span>
@@ -367,6 +375,54 @@ document.addEventListener("change", function (ev) {
   }
   bindBulk();
   document.addEventListener("cortech:page-swapped", bindBulk);
+})();
+</script>
+<script>
+/* Off-canvas workspace nav below 900px. Desktop keeps the sticky column. */
+(function () {
+  var btn = document.querySelector(".nav-toggle");
+  var nav = document.getElementById("workspace-nav");
+  var scrim = document.querySelector(".nav-scrim");
+  var closeBtn = nav && nav.querySelector(".nav-close");
+  if (!btn || !nav || !scrim) return;
+  var mq = window.matchMedia("(max-width: 900px)");
+  function sync() {
+    var narrow = mq.matches;
+    var open = nav.classList.contains("is-open") && narrow;
+    if (!narrow) nav.classList.remove("is-open");
+    scrim.hidden = !open;
+    document.body.classList.toggle("nav-open", open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+    if (narrow && !open) nav.setAttribute("inert", "");
+    else nav.removeAttribute("inert");
+  }
+  function openNav() {
+    nav.classList.add("is-open");
+    sync();
+    if (closeBtn) closeBtn.focus();
+  }
+  function closeNav(restore) {
+    if (!nav.classList.contains("is-open")) return;
+    nav.classList.remove("is-open");
+    sync();
+    if (restore) btn.focus();
+  }
+  btn.addEventListener("click", function () {
+    if (nav.classList.contains("is-open")) closeNav(false);
+    else openNav();
+  });
+  if (closeBtn) closeBtn.addEventListener("click", function () { closeNav(true); });
+  scrim.addEventListener("click", function () { closeNav(true); });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") closeNav(true);
+  });
+  nav.addEventListener("click", function (ev) {
+    if (ev.target.closest("a")) closeNav(false);
+  });
+  if (mq.addEventListener) mq.addEventListener("change", sync);
+  else if (mq.addListener) mq.addListener(sync);
+  sync();
 })();
 </script>
 <script src="{{ static_base }}/motion.js?v={{ static_v }}"></script>

@@ -1,0 +1,420 @@
+/* Phone and tablet layout. Applies only below 900px, which is where the
+   shell already drops the sticky column. At 1280px and up nothing here runs,
+   so the desktop sidebar, masthead and page grid stay as they are.
+
+   With JavaScript the workspace nav is an off-canvas drawer. Without it the
+   same column stacks above the page so every destination stays reachable. */
+
+.nav-toggle,
+.nav-close,
+.nav-scrim { display: none; }
+
+@media (max-width: 900px) {
+  html, body { max-width: 100%; overflow-x: clip; }
+  body.nav-open { overflow: hidden; }
+  body.nav-open .masthead__right { visibility: hidden; }
+
+  .app-shell {
+    display: block;
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: visible;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+  .app-main { min-width: 0; max-width: 100%; overflow-x: clip; }
+
+  /* In-flow column when scripts do not run. */
+  .sidenav {
+    position: relative;
+    top: auto;
+    left: auto;
+    width: auto;
+    height: auto;
+    max-height: none;
+    display: flex !important;
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    align-items: stretch;
+    gap: 0 !important;
+    margin: 0;
+    padding: 16px 16px 8px;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: #2b2a28;
+    box-shadow: none;
+    transform: none;
+  }
+  .sidenav > .masthead__brand {
+    display: flex !important;
+    flex: 0 0 auto;
+    align-items: center;
+    align-self: stretch;
+    padding: 0 4px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, .12);
+  }
+  .sidenav .brand-logo { width: 120px; height: auto; }
+  .sidenav .brand-lockup__product { display: block !important; }
+  .sidenav > .sidenav__caption { display: block !important; margin-top: 16px; }
+  .sidenav > .nav,
+  .sidenav .nav {
+    display: flex !important;
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    flex: none !important;
+    order: 0;
+    gap: 4px;
+    width: 100% !important;
+    min-width: 0;
+    margin: 8px 0 0 !important;
+    overflow: visible !important;
+  }
+  .sidenav .nav a {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 10px;
+    border-bottom: 0 !important;
+    font-size: 15px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .sidenav .nav a[aria-current="page"] {
+    color: #7fcfa0;
+    background: rgba(127, 207, 160, .12);
+    border: 1px solid transparent;
+    border-radius: 10px;
+  }
+  .sidenav > .sidenav__caption,
+  .sidenav > .nav,
+  .sidenav > .sidenav__section,
+  .sidenav > .sidenav__foot { flex-shrink: 0; }
+  .sidenav > .sidenav__section {
+    display: flex !important;
+    flex: none !important;
+    min-height: 0;
+    margin-top: 18px;
+    overflow: visible;
+  }
+  .sidenav__opps { overflow: visible !important; max-height: none; }
+  .sidenav .opp-card { min-height: 44px; }
+  .sidenav > .sidenav__foot {
+    display: flex !important;
+    flex: none !important;
+    margin-top: 16px !important;
+    padding-top: 14px;
+  }
+
+  /* Drawer, only after the inline script has marked the document. */
+  html.js .nav-toggle {
+    display: inline-grid;
+    place-items: center;
+    grid-area: menu;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 10px;
+    background: #323130;
+    color: #ece6dc;
+    cursor: pointer;
+  }
+  html.js .nav-toggle:hover { background: rgba(255, 255, 255, .06); }
+  .nav-toggle__bars,
+  .nav-toggle__bars::before,
+  .nav-toggle__bars::after,
+  .nav-close__x,
+  .nav-close__x::before,
+  .nav-close__x::after {
+    display: block;
+    width: 18px;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    position: relative;
+  }
+  .nav-toggle__bars::before,
+  .nav-toggle__bars::after,
+  .nav-close__x::before,
+  .nav-close__x::after {
+    content: "";
+    position: absolute;
+    left: 0;
+  }
+  .nav-toggle__bars::before { top: -6px; }
+  .nav-toggle__bars::after { top: 6px; }
+  html.js .nav-close {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 2;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 10px;
+    background: #323130;
+    color: #ece6dc;
+    cursor: pointer;
+  }
+  .nav-close__x { background: transparent; }
+  .nav-close__x::before { top: 0; transform: rotate(45deg); }
+  .nav-close__x::after { top: 0; transform: rotate(-45deg); }
+  html.js .sidenav > .masthead__brand { padding-right: 52px; }
+  html.js .sidenav {
+    position: fixed;
+    z-index: 80;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(320px, calc(100% - 48px));
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
+    overflow-y: auto;
+    border-bottom: 0;
+    border-right: 1px solid rgba(255, 255, 255, .08);
+    border-radius: 0 18px 18px 0;
+    transform: translateX(-105%);
+    transition: transform .22s ease;
+    -webkit-overflow-scrolling: touch;
+  }
+  html.js .sidenav.is-open {
+    transform: translateX(0);
+    box-shadow: 16px 0 40px rgba(0, 0, 0, .45);
+  }
+  html.js .nav-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    background: rgba(20, 16, 14, .55);
+  }
+  html.js .nav-scrim[hidden] { display: none !important; }
+
+  /* Header: menu, page name, account, then a scrollable stage row. */
+  .masthead { position: sticky; top: 0; z-index: 40; }
+  .masthead__in {
+    display: grid !important;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-areas: "menu title account" "steps steps steps";
+    align-items: center;
+    gap: 8px 10px;
+    min-height: 0;
+    min-width: 0;
+    padding: 10px 12px 8px !important;
+  }
+  .masthead__in:not(:has(.stepper)) { grid-template-areas: "menu title account"; }
+  .masthead__in > span[aria-hidden="true"] { display: none !important; }
+  .masthead__context {
+    display: flex !important;
+    grid-area: title;
+    min-width: 0;
+  }
+  .masthead__context-label { font-size: 12px; }
+  .masthead__context-title { font-size: 15px; }
+  .masthead__right {
+    grid-area: account;
+    min-width: 0;
+    padding: 0 !important;
+    justify-content: flex-end;
+  }
+  .who { gap: 8px; min-width: 0; }
+  .who .email { display: none !important; }
+  .who a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 2px;
+  }
+  .stepper {
+    grid-area: steps;
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 0 2px;
+    gap: 2px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    border-top: 0;
+  }
+  .stepper__pill {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .page {
+    max-width: 100%;
+    padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .view-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .view-head__main, .view-head h1, .h1, .section__head h2, .live-head h1, .src-head h1 {
+    overflow-wrap: anywhere;
+  }
+  .view-head h1, .h1 { font-size: 30px !important; }
+  .view-head__aside, .view-head__meta { width: 100%; min-width: 0; }
+  .view-head__meta { flex-wrap: wrap; }
+  .section__head { flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+  .panel, .lib-panel, .src-add, .cover, .tr-tpanel, .decision, .intake-card, .workq,
+  .live-feed, .live-card, .src-card, .data-card {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  /* Wide tables scroll inside their frame. Ledgers that already reflow, and
+     the run log, stay within the screen instead of forcing a 640px minimum. */
+  .table-wrap, .tr-tablewrap, .lib-table-wrap {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .table, .lib-table, .tr-table, .table--queue, .table--grade, .table--jobs {
+    min-width: 0 !important;
+  }
+  .table-wrap > .table:not(.table--jobs):not(.table--queue):not(.table--grade):not(.lib-table) {
+    width: 100%;
+    table-layout: fixed;
+  }
+  .table th, .table td.nowrap, .table td.mono {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table--jobs { table-layout: auto; width: 100%; }
+  .table--jobs thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .table--jobs,
+  .table--jobs tbody,
+  .table--jobs tr,
+  .table--jobs td { display: block; width: auto; }
+  .table--jobs tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line-row);
+  }
+  .table--jobs td {
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr);
+    gap: 8px;
+    align-items: baseline;
+    border: 0;
+    padding: 3px 0;
+    text-align: left !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table--jobs td::before {
+    content: attr(data-label);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+  .table--jobs td.num { text-align: left !important; }
+  .tr-table--projects thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .tr-table--projects,
+  .tr-table--projects tbody,
+  .tr-table--projects tr,
+  .tr-table--projects th,
+  .tr-table--projects td { display: block; width: 100%; min-width: 0 !important; }
+  .tr-table--projects tr { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .tr-table--projects th,
+  .tr-table--projects td { border: 0; padding: 2px 0; text-align: left; }
+  .tr-table--projects td[data-label]::before,
+  .tr-table--projects th[data-label]::before {
+    content: attr(data-label);
+    display: inline-block;
+    min-width: 76px;
+    margin-right: 8px;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+
+  .live-head, .src-head, .data-head, .lib-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .live-card, .data-card, .src-card { grid-template-columns: minmax(0, 1fr); }
+  .live-card { flex-direction: column; align-items: stretch; gap: 14px; }
+  .live-card__facts { width: 100%; flex-wrap: wrap; gap: 12px 16px; }
+  .live-card__facts > div { min-width: min(140px, 100%); }
+  .live-feed__head, .live-feed__meta { align-items: flex-start; justify-items: start; }
+  .src-add, .src-form, .lib-kind, .lib-grid, .data-search__row { grid-template-columns: minmax(0, 1fr); }
+  .src-form__hint { grid-column: auto; }
+  .src-actions { justify-content: flex-start; flex-wrap: wrap; }
+  .src-actions .btn, .data-download, .lib-add-btn { min-height: 44px; }
+  .src-preview li span { white-space: normal; }
+  .data-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .data-card__action { justify-self: stretch; }
+  .data-download { width: 100%; }
+  .card-list, .lib-cards { grid-template-columns: minmax(0, 1fr); }
+  .lib-seg { max-width: 100%; flex-wrap: wrap; width: auto; }
+  .lib-seg__note { white-space: normal; }
+
+  .bar, .page--portfolio .bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "label value" "track track";
+    row-gap: 6px;
+  }
+  .bar__label { grid-area: label; white-space: normal; }
+  .bar__track { grid-area: track; }
+  .bar__value { grid-area: value; white-space: normal; text-align: right; }
+  .page--portfolio .stageboard,
+  .page--portfolio .stageboard--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .glance, .headline-grid, .studio-grid, .decision, .next-card, .two-col, .three-col,
+  .choice-grid, .tr-hero, .tr-lines, .tr-sectors, .tr-contact, .tr-tpanel__cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tr-figrow--lg, .tr-figrow--sm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tr-figrow--lg .tr-fig + .tr-fig,
+  .tr-figrow--sm .tr-fig + .tr-fig { border-left: 0; }
+  .intake-row { flex-wrap: wrap; }
+  .intake-row > input[type="url"], .intake-row > .btn, .upload-dropzone { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  .workq__search { width: 100%; max-width: 100%; }
+  .tabs { max-width: 100%; min-width: 0; overflow-x: auto; }
+  .tab, .filter-chip, .btn, .src-actions .btn { min-height: 44px; }
+  .tab { padding-top: 10px; padding-bottom: 10px; }
+
+  .outline-row__top { grid-template-columns: 32px minmax(0, 1fr); }
+  .outline-row__scope { grid-template-columns: minmax(0, 1fr); padding-left: 0; }
+  .kv, .kv--2col { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 520px) {
+  .data-filters, .tr-figrow--lg, .tr-figrow--sm, .page--portfolio .stageboard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .live-card__facts > div { min-width: 0; flex: 1 1 140px; }
+}
+
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+  html.js .sidenav { transition: none; }
+}
