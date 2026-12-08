@@ -983,14 +983,14 @@
       <tbody>
       {% for j in jobs %}
         <tr>
-          <td class="mono"><a href="{{ url_job }}/{{ j.id }}">{{ j.id[:8] }}</a></td>
-          <td class="nowrap">
+          <td class="mono" data-label="Job"><a href="{{ url_job }}/{{ j.id }}">{{ j.id[:8] }}</a></td>
+          <td class="nowrap" data-label="Requested">
             <div class="mono">{{ j.requested_at[:16] | replace("T", " ") }}</div>
             <div class="t-sub clamp-1" title="{{ j.requested_by }}">{{ j.requested_by }}</div>
           </td>
-          <td>{{ j.kind_label }}</td>
-          <td>{{ m.state_chip(j.ui_state, live=(j.status == "running")) }}{% if j.error_message %}<div class="t-sub clamp-2" title="{{ j.error_message }}">{{ j.error_message[:120] }}</div>{% endif %}</td>
-          <td class="num mono">{% if j.spend_usd is not none %}{{ "%.3f"|format(j.spend_usd) }}{% else %}<span class="v-missing">n/a</span>{% endif %}</td>
+          <td data-label="Kind">{{ j.kind_label }}</td>
+          <td data-label="Status">{{ m.state_chip(j.ui_state, live=(j.status == "running")) }}{% if j.error_message %}<div class="t-sub clamp-2" title="{{ j.error_message }}">{{ j.error_message[:120] }}</div>{% endif %}</td>
+          <td class="num mono" data-label="Spend (USD)">{% if j.spend_usd is not none %}{{ "%.3f"|format(j.spend_usd) }}{% else %}<span class="v-missing">n/a</span>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
