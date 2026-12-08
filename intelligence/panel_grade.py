@@ -429,6 +429,28 @@ def _criteria_rows(raw_list, tor_norm: str) -> list[dict]:
     return rows
 
 
+_FINANCIAL_CRITERION = re.compile(r"financial|price|cost", re.I)
+_SUMMARY_CRITERION = re.compile(r"(?:\(\s*(?:total|overall weight|overall)\s*\)|\btotal weight\b)\s*$", re.I)
+
+
+def _skip_criterion(name: str, submission_type: str, rows: list[dict] | None = None) -> bool:
+    """Ignore rubric totals and financial envelopes for technical/EOI grades."""
+    if _SUMMARY_CRITERION.search(name.strip()):
+        return True
+    if str(submission_type or "").upper() in {"EOI", "FULL_PROPOSAL"} and _FINANCIAL_CRITERION.search(name):
+        return True
+    if _squash(name) in {"technical proposal", "financial proposal"}:
+        prefix = _squash(name)
+        children = [
+            r for r in (rows or [])
+            if _squash(str(r.get("criterion") or "")).startswith(prefix)
+            and _squash(str(r.get("criterion") or "")) != prefix
+        ]
+        if children:
+            return True
+    return False
+
+
 def _quoted_rows(raw_list, tor_norm: str, label_keys: tuple[str, ...], kind: str) -> list[dict]:
     rows = []
     for item in _dicts(raw_list)[:16]:
@@ -515,9 +537,11 @@ def ground_requirements(raw: dict | None, tor_text: str, analysis: dict | None =
     tor_norm = _squash(tor_raw[:_TOR_CHARS])
     raw = raw if isinstance(raw, dict) else {}
     criteria = _criteria_rows(raw.get("evaluation_criteria"), tor_norm)
+    criteria = [row for row in criteria if not _SUMMARY_CRITERION.search(row["criterion"])]
     origin = "model" if criteria else "none"
     if not criteria:
         criteria = _analysis_criteria(analysis, tor_norm, tor_raw)
+        criteria = [row for row in criteria if not _SUMMARY_CRITERION.search(row["criterion"])]
         if criteria:
             origin = "analysis"
     timeline = {}
@@ -694,7 +718,8 @@ def assemble_grade(
     tor_breakdown = sections.get("tor_breakdown") if isinstance(sections.get("tor_breakdown"), dict) else {}
     criterion_owners = tor_breakdown.get("criterion_owners") or {}
     draft_norm = _squash("\n".join(prose.values()))
-    criteria_in = requirements.get("evaluation_criteria") or []
+    criteria_all = requirements.get("evaluation_criteria") or []
+    criteria_in = [row for row in criteria_all if not _skip_criterion(str(row.get("criterion") or ""), submission_type, criteria_all)]
     origin = requirements.get("origin") or "none"
 
     weights_ok = bool(criteria_in) and all(
@@ -1143,9 +1168,8 @@ evidence must be a verbatim sentence from the draft, or an empty string."""
 
 
 def _score_criteria_batched(requirements, sections, submission_type):
-    criteria = requirements.get("evaluation_criteria") or []
-    financial = re.compile(r"financial|price|cost proposal", re.I)
-    criteria = [r for r in criteria if not (str(submission_type).upper() in ("EOI", "FULL_PROPOSAL") and financial.search(str(r.get("criterion") or "")))]
+    criteria_all = requirements.get("evaluation_criteria") or []
+    criteria = [r for r in criteria_all if not _skip_criterion(str(r.get("criterion") or ""), submission_type, criteria_all)]
     result = {"criteria": [], "sections": [], "compliance": [], "critical_gaps": []}
     def call(batch):
         subset = dict(requirements, evaluation_criteria=batch)
