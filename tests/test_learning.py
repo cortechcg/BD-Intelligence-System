@@ -128,6 +128,17 @@ def test_save_and_load_draft_memory(tmp_path, monkeypatch):
     assert "$50,000" not in loaded["draft_excerpt"]
 
 
+def test_save_and_load_url_opportunity_id_uses_safe_filename(tmp_path, monkeypatch):
+    monkeypatch.setattr(learning, "LEARNING_DIR", tmp_path)
+    opportunity_id = "https://airtable.com/app123/recABC"
+    learning.save_draft_memory(opportunity_id, sections={"summary": "Draft text."})
+    files = list(tmp_path.iterdir())
+    assert len(files) == 1
+    assert "/" not in files[0].name
+    assert files[0].name.startswith(learning.hashlib.sha256(opportunity_id.encode()).hexdigest()[:16])
+    assert learning.load_draft_memory(opportunity_id)["opportunity_id"] == opportunity_id
+
+
 def test_airtable_ranked_past_work_used_when_embeddings_empty(monkeypatch):
     monkeypatch.setattr(proposal_writer, "search_past_proposals", lambda *a, **k: [])
     monkeypatch.setattr(

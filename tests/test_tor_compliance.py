@@ -5,6 +5,7 @@ from intelligence import proposal_writer
 def test_breakdown_eoi_default_and_page_limit():
     assert build_tor_breakdown({}, {}, "EOI")["length_limit_words"] == 4000
     assert build_tor_breakdown({"page_limit": "6 pages"}, {}, "FULL_PROPOSAL")["length_limit_words"] == 3000
+    assert build_tor_breakdown({"page_limit": "Maximum 10 pages"}, {}, "FULL_PROPOSAL")["length_limit_words"] == 5000
 
 
 def test_compliance_met_and_missing():

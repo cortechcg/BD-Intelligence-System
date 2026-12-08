@@ -339,6 +339,37 @@ def test_grade_draft_calls_the_configured_model_and_stores_new_keys(monkeypatch)
     assert "stratified household sample" in report
 
 
+def test_extract_retries_truncated_json_then_grades(monkeypatch):
+    calls = []
+
+    def _complete(**kwargs):
+        calls.append(kwargs)
+        if kwargs["stage"] == "panel_grade_extract":
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text='{"evaluation_criteria": [')], stop_reason="max_tokens") if len([c for c in calls if c["stage"] == "panel_grade_extract"]) == 1 else _response(_raw_criteria())
+        return _response(_generous(88))
+
+    monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
+    grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
+    assert grade["score"] is not None
+    assert [call["max_tokens"] for call in calls] == [12000, 12000, 10000]
+    assert "compact JSON" in calls[1]["messages"][0]["content"]
+
+
+def test_extract_recovers_truncated_but_usable_json_without_second_valid_response(monkeypatch):
+    calls = []
+
+    def _complete(**kwargs):
+        calls.append(kwargs)
+        if kwargs["stage"] == "panel_grade_extract":
+            content = '{"evaluation_criteria":[{"criterion":"Technical approach and methodology","description":"How the work will be done","weight_percent":60,"weight_stated":true,"weight_quote":"Technical approach and methodology is weighted 60 percent of the technical score."},'
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=content)], stop_reason="max_tokens")
+        return _response(_generous(88))
+
+    monkeypatch.setattr("intelligence.panel_grade.complete", _complete)
+    grade = grade_draft(TOR, _draft(), {}, "FULL_PROPOSAL")
+    assert grade["score"] is not None
+
+
 def test_a_model_failure_blocks_without_raising(monkeypatch):
     def _complete(**kwargs):
         raise RuntimeError("model down")

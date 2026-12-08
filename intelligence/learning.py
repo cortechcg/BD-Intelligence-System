@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,13 @@ from utils.money_scrub import strip_monetary_amounts
 from utils.untrusted import wrap_untrusted
 
 LEARNING_DIR = Path("output/learning")
+
+
+def _draft_memory_path(opportunity_id: str) -> Path:
+    raw = str(opportunity_id)
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    tail = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")[-48:].strip("-") or "opportunity"
+    return LEARNING_DIR / f"{digest}-{tail}.json"
 _SKIP_SECTION_KEYS = {
     "submission_type",
     "lightweight",
@@ -272,7 +280,7 @@ def save_draft_memory(
         parts.append(value.strip())
     body, _ = strip_monetary_amounts("\n\n".join(parts))
     LEARNING_DIR.mkdir(parents=True, exist_ok=True)
-    path = LEARNING_DIR / f"{opportunity_id}.json"
+    path = _draft_memory_path(opportunity_id)
     path.write_text(json.dumps({
         "opportunity_id": opportunity_id,
         "title": title,
@@ -288,7 +296,7 @@ def save_draft_memory(
 def load_draft_memory(opportunity_id: str) -> dict:
     if not opportunity_id:
         return {}
-    path = LEARNING_DIR / f"{opportunity_id}.json"
+    path = _draft_memory_path(opportunity_id)
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):

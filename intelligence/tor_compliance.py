@@ -30,6 +30,7 @@ def build_tor_breakdown(lock, analysis, submission_type):
     if limit is None:
         pages = numeric(page_limit)
         if pages:
+            # A ten-page technical proposal is a 5,000-word envelope.
             limit = pages * 500
     if limit is None and str(submission_type or "").upper() == "EOI":
         limit = 4000

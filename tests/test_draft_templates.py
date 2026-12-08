@@ -76,6 +76,7 @@ def test_edited_sections_become_the_outline_for_this_opportunity():
     assert [item["heading"] for item in outline["sections"]] == [
         "Firm profile",
         "Proposed approach",
+        "Work plan",
     ]
     assert outline["sections"][0]["page_limit"] == "3 pages"
     assert outline["sections"][0]["must_include"] == ["Registration in Somalia"]

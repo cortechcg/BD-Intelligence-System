@@ -345,6 +345,32 @@ def test_draft_is_rewritten_until_criteria_alignment_clears_80(monkeypatch):
     assert report["meets_criteria_bar"] is True
 
 
+def test_criteria_repair_reverts_to_best_round_when_alignment_drops(monkeypatch):
+    from intelligence import proposal_writer
+    from intelligence.requirement_alignment import align_draft_to_requirements as real_align
+
+    scores = iter([75.0, 60.0])
+    monkeypatch.setattr(
+        proposal_writer, "_rewrite_section_for_criteria",
+        lambda key, current, rows, analysis, blocks: "worse rewrite",
+    )
+
+    def align(*args, **kwargs):
+        report = real_align(*args, **kwargs)
+        report["criteria_score_percent"] = next(scores)
+        report["criteria_total"] = 2
+        report["rows"] = [
+            {"kind": "evaluation_criterion", "status": "not_addressed", "criterion": "Household registration in Beletweyne", "text": "Household registration in Beletweyne"}
+        ]
+        return report
+
+    monkeypatch.setattr("intelligence.requirement_alignment.align_draft_to_requirements", align)
+    sections = _sections()
+    original = sections["methodology"]
+    returned = proposal_writer._raise_to_criteria_bar(sections, _analysis(), [])
+    assert returned["methodology"] == original
+
+
 def test_draft_below_80_after_repair_is_held_by_the_quality_gate_not_dead_lettered(monkeypatch):
     """Alignment repair still runs its bounded rounds. A draft that stays
     below the bar is returned, and the quality gate holds it at BLOCKED so a

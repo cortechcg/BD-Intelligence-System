@@ -491,6 +491,9 @@ def _enforce_quality_gate(
         sections = quality_gate.enforce(sections, analysis, repair=repair)
         if sections.get("tor_compliance", {}).get("over_length") and system_blocks is not None:
             sections = _condense_to_length(sections, breakdown, analysis, system_blocks)
+            sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
+            if sections["tor_compliance"].get("over_length"):
+                sections = _condense_to_length(sections, breakdown, analysis, system_blocks)
         sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
     except DraftingError:
         raise
@@ -536,6 +539,17 @@ def _condense_to_length(sections, breakdown, analysis, system_blocks):
         todo = {"blockers": [{"kind": "length", "text": instruction}], "criteria": []}
         sections[key] = _rewrite_section_for_gate(key, current, todo, analysis or {}, system_blocks or [])
     return sections
+
+
+def _section_word_budget(limit: int | None, share: float) -> int | None:
+    try:
+        numeric_limit = int(limit)
+        numeric_share = float(share)
+    except (TypeError, ValueError):
+        return None
+    if numeric_limit <= 0 or numeric_share <= 0:
+        return None
+    return max(1, int(numeric_limit * numeric_share))
 
 
 def _repair_for_quality_gate(
@@ -2236,6 +2250,9 @@ def _raise_to_criteria_bar(
         )
         return sections
     percent = report.get("criteria_score_percent")
+    best_percent = percent
+    best_sections = dict(sections)
+    best_report = report
     if meets_evaluation_bar(percent):
         logger.info(
             f"  Evaluation alignment {percent}% — at or above {EVALUATION_ALIGNMENT_BAR}%"
@@ -2262,8 +2279,18 @@ def _raise_to_criteria_bar(
                 key, sections.get(key) or "", rows, analysis or {}, system_blocks
             )
         report = align_draft_to_requirements(analysis, sections, outline=outline)
+        round_percent = report.get("criteria_score_percent")
+        if round_percent is None or (best_percent is not None and round_percent < best_percent):
+            sections.clear()
+            sections.update(best_sections)
+            sections["committee_grade"] = reading_from_alignment(best_report)
+            logger.info(f"  Evaluation alignment fell to {round_percent}% — restored best draft at {best_percent}% and stopping")
+            return sections
+        best_sections = dict(sections)
+        best_percent = round_percent
+        best_report = report
         sections["committee_grade"] = reading_from_alignment(report)
-        percent = report.get("criteria_score_percent")
+        percent = round_percent
         if meets_evaluation_bar(percent):
             logger.info(
                 f"  Evaluation alignment {percent}% after repair "
@@ -2464,6 +2491,11 @@ Do not invent a completed legal form. Do not include financial figures.
         )
 
     budget = parse_page_budget(page_limit)
+    full_limit = ( _draft_meta(system_blocks).get("tor_breakdown") or {}).get("length_limit_words")
+    share = item.get("section_share") or item.get("share")
+    if share is None:
+        share = 1 / max(1, len((_draft_meta(system_blocks).get("submission_outline") or {}).get("sections") or [1]))
+    section_word_budget = _section_word_budget(full_limit, share)
     tokens = CLAUDE_MAX_TOKENS
     if budget and budget["max_words"] < 400:
         tokens = 4096
@@ -2485,6 +2517,7 @@ This is a {stage} for: {title}
 CLIENT: {client_name}
 
 {rules}
+{f'Keep this section within a hard maximum of {section_word_budget} words (its share of the overall ToR limit).' if section_word_budget else ''}
 {children}
 {team_note}
 

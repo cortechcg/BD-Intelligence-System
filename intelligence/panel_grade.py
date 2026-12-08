@@ -320,14 +320,55 @@ def _stage_label(submission_type: str) -> str:
 
 
 def _complete_json(stage: str, system: str, user: str, max_tokens: int) -> dict:
-    response = complete(
-        model=CLAUDE_MODEL,
-        max_tokens=max_tokens,
-        stage=stage,
-        system=system,
-        messages=[{"role": "user", "content": user}],
-    )
-    return loads_json_object(get_text(response))
+    prompt = user
+    response = None
+    for attempt in range(2):
+        response = complete(
+            model=CLAUDE_MODEL,
+            max_tokens=max_tokens,
+            stage=stage,
+            system=system,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        raw = get_text(response)
+        try:
+            if _stop_reason(response) == "max_tokens":
+                raise ValueError("JSON response was truncated at max_tokens")
+            return loads_json_object(raw)
+        except Exception:
+            if attempt == 0:
+                prompt = user + "\n\nReturn compact JSON only: short strings, at most 40 requirements, no prose. Ensure all JSON brackets are closed."
+                continue
+            repaired = _repair_truncated_json(raw)
+            if repaired is not None:
+                return repaired
+            raise
+
+
+def _stop_reason(response) -> str:
+    reason = getattr(response, "stop_reason", None)
+    if reason:
+        return str(reason)
+    return str(getattr(getattr(response, "response", None), "stop_reason", "") or "")
+
+
+def _repair_truncated_json(raw: str) -> dict | None:
+    """Close a useful partial object after dropping its incomplete tail."""
+    text = str(raw or "").strip()
+    start = text.find("{")
+    if start < 0:
+        return None
+    text = text[start:]
+    # Keep the longest parseable prefix ending at a complete array item/object.
+    for end in range(len(text), 0, -1):
+        prefix = text[:end].rstrip().rstrip(",")
+        for suffix in ("}", "]}", "]]}", "]}]}"):
+            try:
+                result = loads_json_object(prefix + suffix)
+                return result
+            except Exception:
+                pass
+    return None
 
 
 def _criteria_rows(raw_list, tor_norm: str) -> list[dict]:
@@ -1082,14 +1123,14 @@ def grade_draft(
             "panel_grade_extract",
             _EXTRACT_SYSTEM,
             _extract_prompt(tor, submission_type),
-            4096,
+            12000,
         )
         requirements = ground_requirements(extracted, tor, analysis)
         scored = _complete_json(
             "panel_grade_score",
             _SCORE_SYSTEM,
             _score_prompt(requirements, sections, submission_type),
-            6000,
+            10000,
         )
     except SpendCapError:
         raise
