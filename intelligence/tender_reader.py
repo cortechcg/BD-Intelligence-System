@@ -1068,7 +1068,7 @@ def plan_draft_outline(
 
     raw = lock.get("prescribed_sections")
     if not raw:
-        raw = submission.get("prescribed_proposal_sections") or []
+        raw = lock.get("required_sections") or submission.get("prescribed_proposal_sections") or []
     items = _normalize_prescribed_items(raw)
 
     page_limit = submission.get("technical_proposal_page_limit")
@@ -1116,6 +1116,27 @@ def plan_draft_outline(
             "group_id": item.get("group_id") or "",
             "group_max_words": item.get("group_max_words") or 0,
         })
+
+    criteria = lock.get("evaluation_criteria") or analysis.get("evaluation_criteria") or []
+    if isinstance(criteria, list):
+        criterion_owners = {}
+        for criterion in criteria:
+            if not isinstance(criterion, dict):
+                continue
+            name = str(criterion.get("name") or criterion.get("criterion") or criterion.get("label") or "").strip()
+            if not name:
+                continue
+            terms = re.findall(r"[a-z0-9]+", name.lower())
+            candidates = []
+            for item in sections:
+                heading = (item["heading"] + " " + item["key"].replace("_", " ")).lower()
+                score = sum(1 for term in terms if len(term) > 3 and term in heading)
+                candidates.append((score, item))
+            if candidates:
+                owner = max(candidates, key=lambda pair: pair[0])[1]
+                owner.setdefault("must_include", []).append(name)
+                criterion_owners[name] = owner["key"]
+        lock["criterion_owners"] = criterion_owners
 
     sibling_routes = {item["route"] for item in sections}
     if "work_plan" not in sibling_routes:
@@ -1279,6 +1300,13 @@ Return ONLY valid JSON:
   "target_groups": [],
   "purpose_one_sentence": "",
   "deliverables": [],
+  "evaluation_criteria": [{{"name": "", "weight": "", "sub_criteria": []}}],
+  "eligibility": [],
+  "submission_format": {{"copies": "", "file_type": "", "language": "", "envelope": ""}},
+  "deadline": "",
+  "page_limit": "",
+  "word_limit": "",
+  "required_sections": [],
   "format_prescribed": false,
   "prescribed_sections": [
     {{
@@ -1310,6 +1338,10 @@ attachment items. must_include = nested written headings only when the
 tender nests them under a parent.
 scored_or_shortlisting_criteria = how THIS submission is judged, not OECD-DAC
 questions the consultant would later apply to a project.
+evaluation_criteria includes each scored criterion, its stated weight, and
+all sub-criteria. eligibility lists bidder eligibility conditions. Extract
+submission_format copies, file_type, language, and envelope/separation rules;
+deadline, page_limit, word_limit, and required_sections verbatim where stated.
 Keep geography/deliverables/criteria/vocabulary/must_not to at most 8 short
 items. prescribed_sections: at most 12 objects. purpose_one_sentence under
 40 words. Return compact JSON only — no markdown fences, no commentary.

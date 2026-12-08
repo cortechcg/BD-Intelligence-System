@@ -73,6 +73,8 @@ DRAFT_META_KEYS = frozenset({
     "tender_brief",
     "win_strategy",
     "document_lock",
+    "tor_breakdown",
+    "tor_compliance",
     "section_order",
     "omitted_financial",
     "submission_outline",
@@ -466,11 +468,31 @@ def _enforce_quality_gate(
     repair = None
     if system_blocks is not None:
         def repair(current: dict, gate: dict) -> dict:
+            # Reuse the quality gate's per-section blocker shape for ToR gaps.
+            from intelligence.quality_gate import sections_to_repair
+            plan = sections_to_repair(gate)
+            audit = current.get("tor_compliance") or {}
+            for gap in audit.get("gaps") or []:
+                owner = gap.get("section")
+                if not owner:
+                    owner = _section_for_criterion({"label": gap.get("item"), "text": gap.get("item")}, current)
+                if owner and isinstance(current.get(owner), str):
+                    todo = plan.setdefault(owner, {"blockers": [], "criteria": []})
+                    todo["blockers"].append({"kind": "tor_compliance", "text": f"{gap.get('kind')}: {gap.get('item')}"})
+            enriched = dict(gate)
+            enriched["blockers"] = [b for todo in plan.values() for b in todo["blockers"]]
             return _repair_for_quality_gate(
-                current, gate, analysis, matched_team_result, system_blocks
+                current, enriched, analysis, matched_team_result, system_blocks
             )
     try:
+        from intelligence.tor_compliance import check_tor_compliance
+        breakdown = sections.get("tor_breakdown") or {}
+        sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
+        if sections["tor_compliance"].get("over_length") and system_blocks is not None:
+            sections = _condense_to_length(sections, breakdown, analysis, system_blocks)
+            sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
         sections = quality_gate.enforce(sections, analysis, repair=repair)
+        sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
     except DraftingError:
         raise
     except Exception as e:
@@ -486,6 +508,36 @@ def _enforce_quality_gate(
     gate = sections["quality_gate"]
     log = logger.info if gate.get("status") == quality_gate.READY else logger.warning
     log(f"  {gate.get('headline')}")
+    return sections
+
+
+def _condense_to_length(sections, breakdown, analysis, system_blocks):
+    from intelligence.tor_compliance import check_tor_compliance
+    limit = breakdown.get("length_limit_words")
+    audit = check_tor_compliance(sections, breakdown)
+    candidates = []
+    for key, value in sections.items():
+        if not isinstance(value, str) or key in DRAFT_META_KEYS or not value.strip():
+            continue
+        normalized_key = key.lower().replace("_", " ").replace("-", " ")
+        if re.search(r"work\s*plan|timeline|schedule|mandatory\s+forms?|forms?|annex(?:es)?|templates?|declarations?", normalized_key):
+            continue
+        candidates.append((len(value.split()), key, value))
+    if not candidates or not limit or not audit["over_length"]:
+        return sections
+    excess = audit["word_count"] - int(limit)
+    candidates.sort(reverse=True)
+    selected = candidates[:5]
+    selected_words = sum(size for size, _key, _value in selected)
+    for size, key, current in selected:
+        cut = min(size, max(1, round(excess * size / selected_words)))
+        target = max(1, size - cut)
+        instruction = (
+            f"The whole proposal is {audit['word_count']} words, above the {limit} word ToR limit. "
+            f"Rewrite this section to no more than {target} words. Keep all mandatory requirements."
+        )
+        todo = {"blockers": [{"kind": "length", "text": instruction}], "criteria": []}
+        sections[key] = _rewrite_section_for_gate(key, current, todo, analysis or {}, system_blocks or [])
     return sections
 
 
@@ -589,6 +641,7 @@ def _draft_meta(system_blocks: list[dict]) -> dict:
                 "tender_brief": block.get("tender_brief") or "",
                 "win_strategy": block.get("win_strategy") or "",
                 "document_lock": block.get("document_lock") or "",
+                "tor_breakdown": block.get("tor_breakdown") or {},
                 "submission_outline": block.get("submission_outline") or {},
             }
     return {}
@@ -603,6 +656,8 @@ def _attach_draft_meta(sections: dict, system_blocks: list[dict]) -> dict:
         sections["win_strategy"] = meta["win_strategy"]
     if meta.get("document_lock"):
         sections["document_lock"] = meta["document_lock"]
+    if meta.get("tor_breakdown"):
+        sections["tor_breakdown"] = meta["tor_breakdown"]
     outline = meta.get("submission_outline") or {}
     if isinstance(outline, dict) and outline:
         sections["submission_outline"] = outline
@@ -909,8 +964,9 @@ assignment. This section must:
 3. Use the client's vocabulary lock unchanged.
 4. If a paragraph could be pasted into a different ToR or REOI unchanged,
    rewrite it before returning.
-5. Invent nothing. If evidence is missing, leave the claim out; never write a
-   bracketed marker. The quality gate reports the gap to the reviewer.
+5. Cite only genuinely completed assignments as experience; never present
+   past bids, proposals, or EOIs as completed work. If a required fact is
+   unknown, write [TO CONFIRM].
 6. Include no financial information (no fees, rates, budgets, contract values).
 7. House voice is register only. Do not import another assignment's method,
    geography, or section list.
@@ -921,6 +977,7 @@ assignment. This section must:
    links, referee contacts, or signed forms into chapters. Do not add house
    sections the tender did not ask for. Do not draft a financial envelope.
    If the documents prescribe no writing format, use the house structure.
+9. Always include a work plan with phases, activities, timing, and deliverables.
 """
 
 # Keys that are internal review metadata, not client-facing draft sections.
@@ -933,6 +990,8 @@ _META_SECTION_KEYS = {
     "tender_brief",
     "win_strategy",
     "document_lock",
+    "tor_breakdown",
+    "tor_compliance",
     "section_order",
     "omitted_financial",
     "submission_outline",
@@ -1428,6 +1487,10 @@ def build_system_blocks(
     lock = extract_document_lock(
         tor_text, analysis, doc_block=doc_block, submission_type=submission_type
     )
+    from intelligence.tor_compliance import build_tor_breakdown
+    tor_breakdown = build_tor_breakdown(lock, analysis, submission_type)
+    if isinstance(lock, dict) and lock.get("criterion_owners"):
+        tor_breakdown["criterion_owners"] = lock["criterion_owners"]
     document_lock = format_document_lock(lock)
     planned_lock_outline = plan_draft_outline(lock, analysis, submission_type)
     if outline_is_accepted(accepted_outline):
@@ -1519,6 +1582,7 @@ def build_system_blocks(
             "tender_brief": tor_brief,
             "win_strategy": win_strategy,
             "document_lock": document_lock,
+            "tor_breakdown": tor_breakdown,
             "submission_outline": submission_outline,
         })
     return blocks
