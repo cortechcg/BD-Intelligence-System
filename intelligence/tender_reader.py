@@ -1085,6 +1085,15 @@ def plan_draft_outline(
         attachments.extend(extra)
     attachments.extend(_lock_list(lock.get("required_attachments")))
 
+    tor_text = " ".join(str(value or "") for value in (
+        lock.get("tor_text"), lock.get("source_text"), analysis.get("tor_text"),
+        analysis.get("terms_of_reference"), analysis.get("description"),
+    ))
+    safeguarding_required = bool(re.search(
+        r"safeguard|psea|sexual exploitation|child protection|child labour|child labor|code of conduct",
+        tor_text, re.I,
+    ))
+
     seen: set[str] = set()
     unique: list[dict] = []
     for item in expanded:
@@ -1117,6 +1126,25 @@ def plan_draft_outline(
             "group_max_words": item.get("group_max_words") or 0,
         })
 
+    if safeguarding_required:
+        qa = next((item for item in sections if item["route"] == "qa_and_ethics" or re.search(
+            r"management|quality assurance|quality control|ethic", item["heading"], re.I
+        )), None)
+        if qa is None:
+            key = _section_slug("Safeguarding and PSEA", used_keys)
+            qa = {
+                "key": key, "heading": "Safeguarding and PSEA", "kind": "technical",
+                "page_limit": "", "must_include": [], "route": "qa_and_ethics",
+                "require_gantt": False, "group_id": "", "group_max_words": 0,
+            }
+            sections.append(qa)
+        qa["safeguarding_prompt"] = (
+            "Include a 120-200 word safeguarding, PSEA and child-protection paragraph "
+            "describing Cortech's code of conduct and reporting procedures; write "
+            "[TO CONFIRM] for the policy document reference."
+        )
+        qa.setdefault("must_include", []).append(qa["safeguarding_prompt"])
+
     if str(submission_type or "").upper() == "EOI" and not any(
         re.search(r"work\s*plan|workplan|timeline|schedule", item["heading"], re.I)
         for item in sections
@@ -1137,6 +1165,10 @@ def plan_draft_outline(
             if not name:
                 continue
             lower = name.lower()
+            if safeguarding_required and re.search(r"safeguard|psea|sexual exploitation|child protection|child labour|child labor|code of conduct", lower):
+                criterion_owners[name] = qa["key"]
+                qa.setdefault("must_include", []).append(name)
+                continue
             role_groups = (
                 (("method", "approach", "work plan", "implementation"), ("method", "approach", "work plan", "implementation")),
                 (("capacity", "profile", "personnel", "team", "experience", "expert"), ("experience", "team", "expert", "profile", "personnel", "capacity")),

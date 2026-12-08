@@ -116,6 +116,21 @@ def test_stated_weights_are_used_only_when_the_quote_is_in_the_tor():
     assert dropped["evaluation_criteria"][0]["weight_percent"] is None
 
 
+def test_summary_and_financial_rows_are_excluded_from_technical_grade():
+    tor = "Technical proposal (total) 100%. Financial proposal (total) 20%. 2.5 Safeguarding and PSEA 10%."
+    raw = {"evaluation_criteria": [
+        {"criterion": "Technical proposal (total)", "weight_percent": 100, "weight_quote": "Technical proposal (total) 100%."},
+        {"criterion": "Financial proposal (total)", "weight_percent": 20, "weight_quote": "Financial proposal (total) 20%."},
+        {"criterion": "2.5 Safeguarding and PSEA", "weight_percent": 10, "weight_quote": "2.5 Safeguarding and PSEA 10%."},
+    ]}
+    grounded = ground_requirements(raw, tor)
+    assert [row["criterion"] for row in grounded["evaluation_criteria"]] == ["2.5 Safeguarding and PSEA"]
+    grade = assemble_grade(grounded, {"criteria": [], "sections": [], "critical_gaps": []},
+                           {"qa": "Safeguarding policy and PSEA reporting procedures."}, tor, "FULL_PROPOSAL")
+    assert [row["criterion"] for row in grade["criteria"]] == ["2.5 Safeguarding and PSEA"]
+    assert not any("proposal (total)" in gap.lower() for gap in grade["critical_gaps"])
+
+
 def test_missing_weight_on_one_criterion_drops_every_weight_figure():
     grade = _grade(_raw_criteria(second_weight=False), _generous())
     assert grade["criteria_source"] == "tor_unweighted"

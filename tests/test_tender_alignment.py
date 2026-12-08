@@ -193,6 +193,22 @@ def test_outline_falls_back_when_only_envelope_name_is_listed():
     assert outline["sections"] == []
 
 
+def test_outline_adds_safeguarding_only_when_tor_mentions_psea():
+    criteria = [{"name": "2.5 Safeguarding and PSEA"}]
+    with_psea = tender_reader.plan_draft_outline(
+        {"prescribed_sections": ["Management and quality assurance"], "tor_text": "The consultant shall comply with PSEA and child protection requirements."},
+        {"evaluation_criteria": criteria},
+    )
+    qa = with_psea["sections"][0]
+    assert "120-200 word safeguarding" in qa["safeguarding_prompt"]
+    assert with_psea["sections"][0]["key"] == "management_and_quality_assurance"
+    absent = tender_reader.plan_draft_outline(
+        {"prescribed_sections": ["Management and quality assurance"], "tor_text": "Submit a clear management plan."},
+        {"evaluation_criteria": criteria},
+    )
+    assert not any("safeguarding_prompt" in item for item in absent["sections"])
+
+
 def test_eoi_outline_appends_work_plan_unless_heading_already_present():
     missing = tender_reader.plan_draft_outline(
         {"prescribed_sections": ["Firm profile", "Relevant experience"]},
