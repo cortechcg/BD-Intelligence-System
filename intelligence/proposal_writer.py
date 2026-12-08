@@ -84,6 +84,7 @@ DRAFT_META_KEYS = frozenset({
     "draft_editor",
     "committee_grade",
     "quality_gate",
+    "panel_grade",
 })
 MIN_CLIENT_FACING_DRAFT_CHARS = 20
 
@@ -813,7 +814,7 @@ MANDATORY WRITING STANDARDS:
 - Do not invent projects, clients, CVs, staff names, statistics, contract
   values, or credentials. If a claim is not in CORTECH PROFILE, the past-
   assignment list, matched-team evidence, or the tender documents, leave
-  it out. Never write a bracketed marker such as [NOT VERIFIED] or
+  it out. Never write a bracketed marker such as [TO CONFIRM], [NOT VERIFIED] or
   [INSUFFICIENT EVIDENCE] in the proposal: the quality gate lists every gap
   for the reviewer, and a committee marks a placeholder down.
 - Match Cortech house voice: concrete, evidence-led, assignment-specific,
@@ -942,6 +943,7 @@ _META_SECTION_KEYS = {
     "claim_sheet",
     "draft_editor",
     "committee_grade",
+    "panel_grade",
 }
 
 

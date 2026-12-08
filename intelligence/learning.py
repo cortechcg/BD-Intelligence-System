@@ -34,6 +34,8 @@ _SKIP_SECTION_KEYS = {
     "section_order",
     "omitted_financial",
     "submission_outline",
+    "panel_grade",
+    "quality_gate",
 }
 _INJECTION_RE = re.compile(
     r"ignore (all )?(previous|prior) instructions|system prompt|"

@@ -21,7 +21,7 @@ _META = {
     "section_order", "omitted_financial", "submission_outline",
     "required_attachments", "required_forms", "format_compliance",
     "requirement_alignment", "claim_sheet", "draft_editor", "committee_grade",
-    "quality_gate", "proposal_versions", "release_approval", "review_pack",
+    "quality_gate", "panel_grade", "proposal_versions", "release_approval", "review_pack",
 }
 _GENERIC = re.compile(
     r"\b(?:world[- ]class|best[- ]in[- ]class|cutting[- ]edge|uniquely positioned|"
@@ -237,6 +237,17 @@ def build_review_pack(
             hard.append({"kind": blocker.get("kind", "quality_gate"), "message": blocker.get("text") or blocker.get("kind"), "section": blocker.get("section", "")})
         if not qg.get("blockers"):
             hard.append({"kind": "quality_gate", "message": "Diagnostic quality gate is blocked or unavailable."})
+    panel = sections.get("panel_grade") if isinstance(sections.get("panel_grade"), dict) else {}
+    if panel.get("status") == quality_gate.BLOCKED:
+        hard.append({
+            "kind": "panel_grade",
+            "message": str(panel.get("headline") or "The evaluation panel grade blocked this draft."),
+            "section": "",
+        })
+        for gap in (panel.get("critical_gaps") or [])[:6]:
+            text = " ".join(str(gap).split())
+            if text:
+                hard.append({"kind": "panel_grade", "message": text[:240], "section": ""})
 
     for row in alignment.get("rows") or []:
         kind = str(row.get("kind") or "")

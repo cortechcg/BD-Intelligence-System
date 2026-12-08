@@ -45,6 +45,7 @@ _SKIP_KEYS = {
     "draft_editor",
     "committee_grade",
     "quality_gate",
+    "panel_grade",
 }
 
 # Words that appear in almost every technical proposal. Matching only these

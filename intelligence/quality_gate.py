@@ -81,7 +81,7 @@ _META_KEYS = {
     "section_order", "omitted_financial", "submission_outline",
     "required_attachments", "required_forms", "format_compliance",
     "requirement_alignment", "claim_sheet", "draft_editor", "committee_grade",
-    "quality_gate",
+    "quality_gate", "panel_grade",
 }
 
 _MARKERS = re.compile(
@@ -353,12 +353,21 @@ def enforce(sections: dict, analysis: dict | None, repair=None, max_rounds: int 
     """
     gate = score_draft(sections, analysis)
     history = [gate["score"]]
+    best_sections = dict(sections)
+    best_gate = gate
     rounds = 0
     while gate["status"] != READY and repair is not None and rounds < max_rounds:
         rounds += 1
-        sections = repair(sections, gate)
-        gate = score_draft(sections, analysis)
-        history.append(gate["score"])
+        sections = repair(dict(sections), gate)
+        candidate_gate = score_draft(sections, analysis)
+        history.append(candidate_gate["score"])
+        if candidate_gate["score"] < best_gate["score"]:
+            sections = best_sections
+            gate = best_gate
+            break
+        gate = candidate_gate
+        best_sections = dict(sections)
+        best_gate = gate
     gate["repair_rounds"] = rounds
     gate["score_history"] = history
     sections["quality_gate"] = gate

@@ -63,6 +63,7 @@ _DOCX_SKIP_KEYS = {
     "claim_sheet",
     "draft_editor",
     "quality_gate",
+    "panel_grade",
     "review_pack",
     "proposal_versions",
     "release_approval",
@@ -389,6 +390,21 @@ def build_proposal_docx(
 
     if sections_included == 0:
         logger.warning("build_proposal_docx: no sections had content — file will be nearly empty")
+
+    grade = sections.get("panel_grade") if isinstance(sections.get("panel_grade"), dict) else None
+    if isinstance(grade, dict):
+        from intelligence.panel_grade import format_panel_report
+
+        doc.add_page_break()
+        warning = doc.add_heading("INTERNAL — Evaluation panel grade (do not submit)", level=1)
+        for run in warning.runs:
+            run.font.color.rgb = RGBColor(0x85, 0x52, 0x17)
+        note = doc.add_paragraph()
+        note_run = note.add_run(
+            "This page is for Cortech review only. Remove it before anything is sent to the client."
+        )
+        note_run.italic = True
+        _write_markdown_content(doc, format_panel_report(grade) if grade else "Panel grade unavailable\n")
 
     safe_title = "".join(
         c for c in opportunity.get("title", "proposal") if c.isalnum() or c in " -_"

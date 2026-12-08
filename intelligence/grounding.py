@@ -9,7 +9,7 @@ INSUFFICIENT EVIDENCE (generic boast, report only). Current-tender facts
 (this client, this title) are this_tender — they are not past-work inventions.
 
 ADR 003 / ADR 008: unsupported named clients stay in the draft tagged
-[NOT VERIFIED] so a human reviewer can see them. Code/retrieval is official;
+[TO CONFIRM] so a human reviewer can see them. Code/retrieval is official;
 do not ask Claude to confirm a claim without a chunk.
 """
 
@@ -89,6 +89,7 @@ _SKIP_KEYS = {
     "format_compliance",
     "requirement_alignment",
     "quality_gate",
+    "panel_grade",
 }
 
 _PERSON_RE = re.compile(
@@ -442,7 +443,7 @@ def _fail_closed_named_past_claims(sections: dict) -> list[dict]:
         if section in _SKIP_KEYS or not isinstance(body, str):
             continue
         for sentence in _sentences(body):
-            if "[NOT VERIFIED]" in sentence:
+            if "[NOT VERIFIED]" in sentence or "[TO CONFIRM]" in sentence:
                 continue
             if not _is_past_claim(sentence):
                 continue
@@ -481,7 +482,7 @@ def extract_claims(sections: dict, chunks: list[dict]) -> list[dict]:
             continue
         for sentence in _sentences(body):
             try:
-                if "[NOT VERIFIED]" in sentence or "[INSUFFICIENT EVIDENCE]" in sentence:
+                if "[NOT VERIFIED]" in sentence or "[TO CONFIRM]" in sentence or "[INSUFFICIENT EVIDENCE]" in sentence:
                     continue
                 past = _is_past_claim(sentence)
                 hits = _longest_entity_hits(sentence, past_entity_map if past else entity_map)
@@ -543,7 +544,7 @@ def redact_unverified_claims(sections: dict, claims: list[dict]) -> tuple[dict, 
     """Drop invented assertions. Not the ADR 003 default (see annotate_unverified).
 
     Kept for callers that explicitly want a stripped copy. The writer path
-    tags [NOT VERIFIED] in place so a human reviewer can see the sentence.
+    tags [TO CONFIRM] in place so a human reviewer can see the sentence.
     """
     if not isinstance(sections, dict):
         return {}, []
@@ -564,7 +565,7 @@ def redact_unverified_claims(sections: dict, claims: list[dict]) -> tuple[dict, 
         kept = []
         for sentence in _sentences(body):
             key = (section, sentence[:400])
-            if key in flagged or "[NOT VERIFIED]" in sentence:
+            if key in flagged or "[NOT VERIFIED]" in sentence or "[TO CONFIRM]" in sentence:
                 removed.append({"section": section, "sentence": sentence[:400]})
                 continue
             kept.append(sentence)
@@ -578,7 +579,7 @@ def redact_unverified_claims(sections: dict, claims: list[dict]) -> tuple[dict, 
 
 
 def annotate_unverified(sections: dict, claims: list[dict]) -> dict:
-    """Append [NOT VERIFIED] to sentences that cite unknown past clients."""
+    """Append [TO CONFIRM] to sentences that cite unknown past clients."""
     if not isinstance(sections, dict):
         return {}
     if not isinstance(claims, list):
@@ -597,12 +598,12 @@ def annotate_unverified(sections: dict, claims: list[dict]) -> dict:
         rewritten = []
         for sentence in _sentences(body):
             key = (section, sentence[:400])
-            if key in flagged and "[NOT VERIFIED]" not in sentence:
+            if key in flagged and "[NOT VERIFIED]" not in sentence and "[TO CONFIRM]" not in sentence:
                 core = sentence.rstrip()
                 if core[-1:] in ".!?":
-                    core = core[:-1].rstrip() + " [NOT VERIFIED]" + sentence.rstrip()[-1]
+                    core = core[:-1].rstrip() + " [TO CONFIRM]" + sentence.rstrip()[-1]
                 else:
-                    core = core + " [NOT VERIFIED]"
+                    core = core + " [TO CONFIRM]"
                 rewritten.append(core)
             else:
                 rewritten.append(sentence)
@@ -658,7 +659,7 @@ def fail_closed_ground_sections(sections: dict, *, error: str = "") -> dict:
     """Tag named past-work sentences NOT VERIFIED when the verifier cannot run.
 
     Passing claims through untagged would be silent-accept. Reviewers must see
-    ``[NOT VERIFIED]`` on named past-work sentences.
+    ``[TO CONFIRM]`` on named past-work sentences.
     """
     if not isinstance(sections, dict):
         sections = {}

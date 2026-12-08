@@ -279,6 +279,11 @@ def _result_summary(result: dict | None, snapshot: dict) -> dict:
         if isinstance(gate, dict):
             summary["quality_gate"] = gate.get("status")
             summary["quality_score"] = gate.get("score")
+        panel = sections.get("panel_grade") if isinstance(sections, dict) else None
+        if isinstance(panel, dict) and panel.get("status"):
+            summary["panel_status"] = panel.get("status")
+            if panel.get("score") is not None:
+                summary["panel_score"] = panel.get("score")
         summary["awaiting_outline"] = bool(result.get("awaiting_outline"))
         outline = result.get("recommended_outline")
         if isinstance(outline, dict) and outline.get("name"):

@@ -1567,13 +1567,20 @@ def send_proposal_email(opportunity_result: dict) -> None:
     urgency        = get_urgency_level(str(deadline))
     quality        = proposal.get("quality_score", {}) if isinstance(proposal.get("quality_score"), dict) else {}
     quality_line   = ""
-    if quality.get("overall_score") is not None:
+    has_panel = isinstance(proposal.get("panel_grade"), dict) and bool(proposal.get("panel_grade"))
+    if quality.get("overall_score") is not None and not has_panel:
         quality_line = (
             f"<p style='margin:8px 0 0;font-size:13px;color:#555'>"
             f"Self-assessed: <strong>{_html(_whole(quality['overall_score']))}/100</strong> — "
             f"weakest: {_html(quality.get('weakest_criterion', 'N/A'))}. "
             f"{_html(quality.get('one_improvement', ''))}"
             f"</p>"
+        )
+    elif quality.get("overall_score") is not None:
+        quality_line = (
+            "<p style='margin:8px 0 0;font-size:12px;color:#8A7A5A'>"
+            "Superseded drafting self-score — not the submission score."
+            "</p>"
         )
     grounding = proposal.get("claim_grounding") if isinstance(proposal.get("claim_grounding"), dict) else {}
     grounding_line = ""
@@ -1584,7 +1591,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
         if nv:
             strip_note = (
                 f"{nv} named past-work claim"
-                f"{'s' if nv != 1 else ''} tagged [NOT VERIFIED] in the draft."
+                f"{'s' if nv != 1 else ''} tagged [TO CONFIRM] in the draft."
             )
         elif ins:
             strip_note = (
@@ -1638,7 +1645,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
     # ── PROPOSAL SECTIONS ──────────────────────────────────────────────────
     draft_toc: list[tuple[str, str]] = []
 
-    def section_block(heading: str, content: str, *, internal: bool = False, anchor: str = "") -> str:
+    def section_block(heading: str, content: str, *, internal: bool = False, anchor: str = "", label: str = "") -> str:
         if not content:
             return ""
         text, _ = strip_monetary_amounts(content)
@@ -1654,7 +1661,8 @@ def send_proposal_email(opportunity_result: dict) -> None:
         if not internal and anchor:
             draft_toc.append((anchor, heading))
         bar = "#8A6A12" if internal else "#C4A35A"
-        label = "Internal — not in the Word file" if internal else "Draft section"
+        if not label:
+            label = "Internal — not in the Word file" if internal else "Draft section"
         return f"""
         {_named_anchor(anchor)}
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
@@ -1753,11 +1761,20 @@ def send_proposal_email(opportunity_result: dict) -> None:
         ))
     gate = proposal.get("quality_gate") if isinstance(proposal.get("quality_gate"), dict) else {}
     gate_blocked = gate.get("status") != "READY"
-    gate_score = gate.get("score")
+    panel = proposal.get("panel_grade") if isinstance(proposal.get("panel_grade"), dict) else {}
+    panel_status = str(panel.get("status") or "")
+    panel_score = panel.get("score")
+    use_panel = bool(panel)
+    gate_blocked = panel_status != "READY"
+    panel_verdict = (f"{_whole(panel_score)}/100" if isinstance(panel_score, (int, float)) and not isinstance(panel_score, bool) else ("Grade error - not scored" if panel else "Panel grade unavailable"))
     review_items.insert(0, (
         "Quality gate",
-        str(gate.get("headline") or "No quality gate result is stored; treat this draft as BLOCKED."),
+        "Internal quality gate diagnostics only.",
     ))
+    if use_panel:
+        review_items.insert(0, ("Panel grade", str(panel.get("headline") or "Panel grade unavailable")))
+        for gap in (panel.get("critical_gaps") or [])[:6]:
+            review_items.append(("Fix before submission", str(gap)))
     if alignment_headline:
         review_items.append(("Alignment", alignment_headline))
     for gap in team_gaps[:4]:
@@ -1766,7 +1783,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
         review_items.append((
             "Claims",
             f"{nv} named past-work claim{'s' if nv != 1 else ''} tagged "
-            "[NOT VERIFIED] in the draft. Check each against the corpus "
+            "[TO CONFIRM] in the draft. Check each against the corpus "
             "before anything is sent to a client.",
         ))
     improvement = quality.get("one_improvement") if quality else None
@@ -1849,7 +1866,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
             g_sub = _html(f"{ver} verified · {ins} insufficient")
         else:
             g_label, g_value, g_color = "Claims verified", str(ver), "#28a745"
-            g_sub = _html("no named past-work claims tagged [NOT VERIFIED]")
+            g_sub = _html("no named past-work claims tagged [TO CONFIRM]")
     else:
         g_label, g_value, g_color = "Ceiling (internal)", _html(budget_cap_str), "#1F3864"
         g_sub = "do not copy into the technical/EOI"
@@ -1955,7 +1972,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
     else:
         preheader = (
             f"Technical draft · {client} · deadline {deadline_bit} · "
-            f"score {_whole(score)}/100 · not sent"
+            f"{panel_verdict} panel grade · not sent"
         )
     nav_items = [
         ("c-decision", "Decision"),
@@ -1972,6 +1989,18 @@ def send_proposal_email(opportunity_result: dict) -> None:
         nav_items.insert(2, ("c-partners", "Partners"))
     if lock_block or strategy_block:
         nav_items.append(("c-strategy", "Strategy"))
+    panel_block = ""
+    if use_panel:
+        from intelligence.panel_grade import format_panel_report
+
+        nav_items.append(("c-panel", "Panel grade"))
+        panel_block = section_block(
+            "Evaluation panel grade",
+            format_panel_report(panel),
+            internal=True,
+            anchor="c-panel",
+            label="Internal review — also at the end of the Word file. Remove before submission.",
+        )
     nav_items.append(("c-draft", "Draft"))
     strategy_anchor = (
         _named_anchor("c-strategy") if (lock_block or strategy_block) else ""
@@ -2090,6 +2119,8 @@ def send_proposal_email(opportunity_result: dict) -> None:
       <td style="padding:20px 32px 8px;font-family:Arial,Helvetica,sans-serif">
         {checklist}
 
+        {panel_block}
+
         {client_history_html}
 
         {relationship_html}
@@ -2202,15 +2233,10 @@ def send_proposal_email(opportunity_result: dict) -> None:
             f"Score: {_whole(score)}/100 | WATCH"
         )
     else:
-        # The quality gate, not the bid score, says whether the draft is ready.
-        verdict = (
-            f"BLOCKED quality {_whole(gate_score)}/100"
-            if gate_blocked
-            else f"READY FOR REVIEW quality {_whole(gate_score)}/100"
-        )
+        verdict = f"{'BLOCKED' if gate_blocked else 'READY FOR REVIEW'} panel {panel_verdict}"
         subject = (
             f"{verdict} | {doc_label}: {_subject_text(title)[:50]} | "
-            f"Deadline: {safe_deadline_subject} | Bid score: {_whole(score)}/100"
+            f"Deadline: {safe_deadline_subject}"
         )
 
     if _send_email(subject, html, attachment_path=docx_path):
