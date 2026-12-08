@@ -811,7 +811,7 @@ def opportunity_detail(source_url: str) -> dict | None:
         "lightweight", "lightweight_reason", "submission_type", "quality_score",
         "claim_grounding", "tender_brief", "win_strategy", "document_lock",
         "section_order", "omitted_financial", "submission_outline", "requirement_alignment",
-        "quality_gate", "committee_grade", "claim_sheet", "draft_editor", "format_compliance",
+        "quality_gate", "panel_grade", "committee_grade", "claim_sheet", "draft_editor", "format_compliance",
         "required_attachments", "required_forms", "proposal_versions", "review_pack",
     }
     client_draft_list = []
@@ -850,6 +850,7 @@ def opportunity_detail(source_url: str) -> dict | None:
         "scored": scored,
         "has_draft": bool(sections),
         "quality_gate": _quality_gate(analysis, sections),
+        "panel_grade": sections.get("panel_grade") if isinstance(sections.get("panel_grade"), dict) else {},
         "review_pack": review_pack,
         "client_draft_texts": client_draft_texts,
         "proposal_versions": proposal_versions,

@@ -1638,7 +1638,7 @@ def send_proposal_email(opportunity_result: dict) -> None:
     # ── PROPOSAL SECTIONS ──────────────────────────────────────────────────
     draft_toc: list[tuple[str, str]] = []
 
-    def section_block(heading: str, content: str, *, internal: bool = False, anchor: str = "") -> str:
+    def section_block(heading: str, content: str, *, internal: bool = False, anchor: str = "", label: str = "") -> str:
         if not content:
             return ""
         text, _ = strip_monetary_amounts(content)
@@ -1654,7 +1654,8 @@ def send_proposal_email(opportunity_result: dict) -> None:
         if not internal and anchor:
             draft_toc.append((anchor, heading))
         bar = "#8A6A12" if internal else "#C4A35A"
-        label = "Internal — not in the Word file" if internal else "Draft section"
+        if not label:
+            label = "Internal — not in the Word file" if internal else "Draft section"
         return f"""
         {_named_anchor(anchor)}
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
@@ -1754,10 +1755,25 @@ def send_proposal_email(opportunity_result: dict) -> None:
     gate = proposal.get("quality_gate") if isinstance(proposal.get("quality_gate"), dict) else {}
     gate_blocked = gate.get("status") != "READY"
     gate_score = gate.get("score")
+    panel = proposal.get("panel_grade") if isinstance(proposal.get("panel_grade"), dict) else {}
+    panel_status = str(panel.get("status") or "")
+    panel_score = panel.get("score")
+    use_panel = (
+        panel_status in ("READY", "BLOCKED")
+        and isinstance(panel_score, (int, float))
+        and not isinstance(panel_score, bool)
+    )
+    if use_panel:
+        gate_blocked = gate_blocked or panel_status != "READY"
+        gate_score = panel_score
     review_items.insert(0, (
         "Quality gate",
         str(gate.get("headline") or "No quality gate result is stored; treat this draft as BLOCKED."),
     ))
+    if use_panel:
+        review_items.insert(0, ("Panel grade", str(panel.get("headline") or "")))
+        for gap in (panel.get("critical_gaps") or [])[:6]:
+            review_items.append(("Fix before submission", str(gap)))
     if alignment_headline:
         review_items.append(("Alignment", alignment_headline))
     for gap in team_gaps[:4]:
@@ -1972,6 +1988,18 @@ def send_proposal_email(opportunity_result: dict) -> None:
         nav_items.insert(2, ("c-partners", "Partners"))
     if lock_block or strategy_block:
         nav_items.append(("c-strategy", "Strategy"))
+    panel_block = ""
+    if use_panel:
+        from intelligence.panel_grade import format_panel_report
+
+        nav_items.append(("c-panel", "Panel grade"))
+        panel_block = section_block(
+            "Evaluation panel grade",
+            format_panel_report(panel),
+            internal=True,
+            anchor="c-panel",
+            label="Internal review — also at the end of the Word file. Remove before submission.",
+        )
     nav_items.append(("c-draft", "Draft"))
     strategy_anchor = (
         _named_anchor("c-strategy") if (lock_block or strategy_block) else ""
@@ -2089,6 +2117,8 @@ def send_proposal_email(opportunity_result: dict) -> None:
     <tr>
       <td style="padding:20px 32px 8px;font-family:Arial,Helvetica,sans-serif">
         {checklist}
+
+        {panel_block}
 
         {client_history_html}
 

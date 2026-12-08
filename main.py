@@ -577,7 +577,7 @@ def submit_single_url(
         "claim_grounding", "tender_brief", "win_strategy", "document_lock",
         "section_order", "omitted_financial", "submission_outline",
         "claim_sheet", "draft_editor", "required_attachments", "required_forms",
-        "format_compliance", "requirement_alignment",
+        "format_compliance", "requirement_alignment", "panel_grade", "quality_gate",
     }
     with open(out_path, "w") as f:
         written = set()
@@ -597,6 +597,12 @@ def submit_single_url(
             f.write(
                 f"## {section_name.replace('_', ' ').title()}\n\n{content}\n\n"
             )
+        panel = sections.get("panel_grade") if isinstance(sections.get("panel_grade"), dict) else None
+        if panel and panel.get("status") in ("READY", "BLOCKED"):
+            from intelligence.panel_grade import format_panel_report
+            f.write("## INTERNAL — Evaluation panel grade (do not submit)\n\n")
+            f.write(format_panel_report(panel))
+            f.write("\n")
 
     console.print(Panel(
         f"Draft generated: {out_path}\nAlso sent to the team via the normal proposal email, "

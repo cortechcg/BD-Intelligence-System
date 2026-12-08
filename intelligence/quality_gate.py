@@ -81,7 +81,7 @@ _META_KEYS = {
     "section_order", "omitted_financial", "submission_outline",
     "required_attachments", "required_forms", "format_compliance",
     "requirement_alignment", "claim_sheet", "draft_editor", "committee_grade",
-    "quality_gate",
+    "quality_gate", "panel_grade",
 }
 
 _MARKERS = re.compile(

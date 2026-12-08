@@ -1087,6 +1087,7 @@ def save_proposal_section_edit(
         updated_sections = dict(sections)
         updated_sections[section_key] = str(content)
         updated_sections.pop("quality_gate", None)
+        updated_sections.pop("panel_grade", None)
         updated_sections.pop("requirement_alignment", None)
         updated_sections.pop("format_compliance", None)
         updated_sections["claim_grounding"] = {

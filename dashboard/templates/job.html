@@ -7,7 +7,9 @@
 {% set opp_url = (d.source_url if d and d.source_url else job.source_url) or '' %}
 {% set awaiting_outline = (job.status == "succeeded") and ((job.result_summary and job.result_summary.get("awaiting_outline")) or (d and d.stage.value == "scored" and not d.has_draft)) %}
 {% set draft_done = (job.status == "succeeded") and d and d.has_draft %}
-{% set draft_ready = draft_done and d.quality_gate and d.quality_gate.status == "READY" %}
+{% set panel = d.panel_grade if d is mapping and d.panel_grade is mapping else none %}
+{% set panel_blocked = panel and panel.status == "BLOCKED" %}
+{% set draft_ready = draft_done and d.quality_gate and d.quality_gate.status == "READY" and not panel_blocked %}
 {% set draft_blocked = draft_done and not draft_ready %}
 
 <div class="view-head">
@@ -58,10 +60,10 @@
 <div class="row-between">
   <div>
     <h2>BLOCKED — not ready</h2>
-    <p class="section__sub">{{ d.quality_gate.headline if d.quality_gate else "No quality gate result is stored." }}</p>
+    <p class="section__sub">{{ panel.headline if panel_blocked else (d.quality_gate.headline if d.quality_gate else "No quality gate result is stored.") }}</p>
   </div>
   <div class="row">
-    <a class="btn" href="{{ url_detail }}?url={{ opp_url | urlencode }}#quality-gate">See what blocks it</a>
+    <a class="btn" href="{{ url_detail }}?url={{ opp_url | urlencode }}#{% if panel_blocked %}panel-grade{% else %}quality-gate{% endif %}">See what blocks it</a>
   </div>
 </div>
 {% elif draft_ready and opp_url %}

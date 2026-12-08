@@ -841,6 +841,15 @@ def draft_download(request: Request, url: str = "", version: int = 0):
         if name in written or name in skip or not isinstance(content, str) or not content.strip():
             continue
         parts.append(f"## {name.replace('_', ' ').title()}\n\n{content}\n")
+    panel = sections.get("panel_grade") if isinstance(sections.get("panel_grade"), dict) else None
+    if panel and panel.get("status") in ("READY", "BLOCKED"):
+        from intelligence.panel_grade import format_panel_report
+        parts.extend([
+            "",
+            "## INTERNAL — Evaluation panel grade (do not submit)",
+            "",
+            format_panel_report(panel),
+        ])
 
     suffix = f"-v{version}" if version > 0 else ""
     return Response(

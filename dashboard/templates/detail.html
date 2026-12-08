@@ -651,6 +651,67 @@
   </section>
   {% endif %}
 
+  {% if d.has_draft and d.panel_grade and d.panel_grade.status in ("READY", "BLOCKED") %}
+  {% set pg = d.panel_grade %}
+  <section class="panel" id="panel-grade" aria-labelledby="h-panel">
+    <div class="band {% if pg.status == 'READY' %}band--info{% else %}band--critical{% endif %} band--wide" role="status">
+      <strong>{{ "READY FOR REVIEW" if pg.status == "READY" else "BLOCKED — not ready" }}</strong> · {{ pg.headline }}
+    </div>
+    <div class="panel__head">
+      <div>
+        <h3 class="panel__title" id="h-panel">Evaluation panel grade</h3>
+        <p class="panel__desc">{{ pg.criteria_note }} Read against the full ToR. A missing mandatory item caps the score and blocks submission.</p>
+      </div>
+      <span class="panel__note">{% if pg.score is not none %}{{ pg.score }} / 100 · bar {{ pg.bar or 70 }}{% else %}n/a{% endif %}</span>
+    </div>
+    {% if pg.critical_gaps %}
+    <div class="stack" style="margin:0 0 16px">
+      <h4>Critical gaps</h4>
+      <ul>
+        {% for gap in pg.critical_gaps %}
+        <li>{{ gap }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+    {% if pg.compliance %}
+    <div class="table-wrap table-wrap--flush">
+      <table class="table">
+        <thead><tr><th>Requirement</th><th>Kind</th><th>Status</th><th>Note</th></tr></thead>
+        <tbody>
+        {% for row in pg.compliance %}
+          <tr>
+            <td>{{ row.item }}</td>
+            <td>{{ row.kind }}</td>
+            <td><span class="badge-pill {% if row.status == 'met' %}badge-pill--good{% elif row.status == 'partial' %}badge-pill--warn{% else %}badge-pill--danger{% endif %}">{{ row.status }}</span></td>
+            <td>{{ row.note }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% if pg.sections %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Section</th><th>Score</th><th>Meets</th><th>Misses</th><th>Fix</th></tr></thead>
+        <tbody>
+        {% for row in pg.sections %}
+          <tr>
+            <td>{{ row.heading }}</td>
+            <td class="mono">{% if row.score is not none %}{{ row.score }}{% else %}n/a{% endif %}</td>
+            <td>{{ (row.meets or []) | join("; ") }}</td>
+            <td>{{ (row.misses or []) | join("; ") }}</td>
+            <td>{{ (row.fixes or []) | join(" ") }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if d.has_draft and d.client_draft_texts %}
   <details class="panel proposal-editor" id="proposal-editor">
     <summary>Edit proposal text <span class="small muted">Saving preserves this version and invalidates grounding, checks and approval.</span></summary>

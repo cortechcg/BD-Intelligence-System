@@ -84,6 +84,7 @@ DRAFT_META_KEYS = frozenset({
     "draft_editor",
     "committee_grade",
     "quality_gate",
+    "panel_grade",
 })
 MIN_CLIENT_FACING_DRAFT_CHARS = 20
 
@@ -942,6 +943,7 @@ _META_SECTION_KEYS = {
     "claim_sheet",
     "draft_editor",
     "committee_grade",
+    "panel_grade",
 }
 
 

@@ -637,6 +637,7 @@ _FORMAT_META_KEYS = {
     "format_compliance",
     "requirement_alignment",
     "quality_gate",
+    "panel_grade",
 }
 
 

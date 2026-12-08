@@ -73,6 +73,7 @@ def _deps(**overrides):
         build_client_intelligence=lambda **k: {"storage": "test"},
         persist_stage=lambda *a, **k: True,
         log_stage=lambda *a, **k: None,
+        grade_panel=lambda sections, **k: sections,
     )
     defaults.update(overrides)
     return StageDeps(**defaults)
@@ -365,4 +366,48 @@ def test_uploaded_full_text_in_checkpoint_skips_network_fetch_and_drafts():
     assert len(drafts) == 1
     assert drafts[0]["tor_text"] == uploaded_text
     assert outcome.result["proposal_sections"]["cover_letter"] == "Drafted from uploaded ToR document."
+
+
+def test_draft_stage_stores_the_panel_grade_without_rewriting_the_draft():
+    accepted = {
+        "id": "custom",
+        "name": "Custom",
+        "submission_type": "EOI",
+        "sections": [{"heading": "Letter of interest"}],
+    }
+
+    def draft(*args, **kwargs):
+        return {"cover_letter": "A complete client-facing cover letter for review."}
+
+    def grade(sections, **kwargs):
+        assert kwargs["tor_text"].startswith("Terms of Reference")
+        assert kwargs["submission_type"] == "EOI"
+        saved = dict(sections)
+        saved["panel_grade"] = {
+            "status": "BLOCKED",
+            "score": 41,
+            "headline": "Panel grade 41/100 — BLOCKED.",
+        }
+        return saved
+
+    outcome = run_opportunity_pipeline(
+        {"title": "Eval", "source_url": "https://example.test/eval"},
+        claim_token="tok",
+        deps=_deps(draft_bid_or_watch_proposal=draft, grade_panel=grade),
+        snapshot=ProcessingSnapshot(
+            pipeline_stage="scored",
+            resume_available=True,
+            checkpoint={
+                "full_text": "Terms of Reference " * 40,
+                "analysis": _analysis(),
+                "accepted_outline": accepted,
+                "title": "Eval",
+            },
+        ),
+    )
+    assert outcome.disposition == "success"
+    stored = outcome.result["proposal_sections"]
+    assert stored["cover_letter"].startswith("A complete")
+    assert stored["panel_grade"]["score"] == 41
+    assert stored["panel_grade"]["status"] == "BLOCKED"
 

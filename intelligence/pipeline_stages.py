@@ -44,6 +44,13 @@ from utils.urls import canonicalize_url
 
 console = Console()
 
+
+def _grade_panel(sections, **kwargs):
+    """Final ToR-grounded grade. Imported lazily so stage setup stays light."""
+    from intelligence.panel_grade import attach_panel_grade
+
+    return attach_panel_grade(sections, **kwargs)
+
 # Matches the historical constants in main.py (fetch vs newsletter blurb).
 MIN_FETCHED_CHARS = 200
 MIN_BLURB_CHARS = 40
@@ -110,6 +117,7 @@ class StageDeps:
     persist_stage: Callable | None = None
     release_for_outline: Callable = lambda *args, **kwargs: True
     log_stage: Callable = log_stage
+    grade_panel: Callable = _grade_panel
 
 
 @dataclass
@@ -648,6 +656,31 @@ def run_draft_stage(ctx: OpportunityContext, deps: StageDeps) -> OpportunityCont
         raise
     except Exception as e:
         raise DraftingError(f"proposal writer failed: {e}") from e
+
+    # Final grade only. The writer has already finished; this does not rewrite it.
+    try:
+        graded = deps.grade_panel(
+            ctx.proposal_sections,
+            tor_text=ctx.full_text,
+            analysis=ctx.analysis,
+            submission_type=ctx.submission_type,
+        )
+        if isinstance(graded, dict):
+            ctx.proposal_sections = graded
+    except SpendCapError:
+        raise
+    except Exception as exc:
+        logger.warning(f"  Panel grade failed closed: {type(exc).__name__}")
+        ctx.proposal_sections["panel_grade"] = {
+            "status": "BLOCKED",
+            "score": 0,
+            "bar": 70,
+            "headline": "Panel grade could not be completed; treat this draft as BLOCKED.",
+            "critical_gaps": ["The panel grade did not finish. Do not treat the draft as ready."],
+            "compliance": [],
+            "sections": [],
+            "criteria": [],
+        }
 
     ctx.matrix = deps.build_compliance_matrix(
         ctx.analysis, ctx.matched_team_result, ctx.proposal_sections

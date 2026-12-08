@@ -89,6 +89,7 @@ _SKIP_KEYS = {
     "format_compliance",
     "requirement_alignment",
     "quality_gate",
+    "panel_grade",
 }
 
 _PERSON_RE = re.compile(
