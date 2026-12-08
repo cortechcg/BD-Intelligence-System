@@ -1117,6 +1117,16 @@ def plan_draft_outline(
             "group_max_words": item.get("group_max_words") or 0,
         })
 
+    if str(submission_type or "").upper() == "EOI" and not any(
+        re.search(r"work\s*plan|workplan|timeline|schedule", item["heading"], re.I)
+        for item in sections
+    ):
+        sections.append({
+            "key": "work_plan", "heading": "Work plan", "kind": "technical",
+            "page_limit": "", "must_include": [], "route": "technical_proposal_body",
+            "require_gantt": True, "group_id": "", "group_max_words": 400,
+        })
+
     criteria = lock.get("evaluation_criteria") or analysis.get("evaluation_criteria") or []
     if isinstance(criteria, list):
         criterion_owners = {}

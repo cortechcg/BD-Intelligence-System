@@ -488,10 +488,9 @@ def _enforce_quality_gate(
         from intelligence.tor_compliance import check_tor_compliance
         breakdown = sections.get("tor_breakdown") or {}
         sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
-        if sections["tor_compliance"].get("over_length") and system_blocks is not None:
-            sections = _condense_to_length(sections, breakdown, analysis, system_blocks)
-            sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
         sections = quality_gate.enforce(sections, analysis, repair=repair)
+        if sections.get("tor_compliance", {}).get("over_length") and system_blocks is not None:
+            sections = _condense_to_length(sections, breakdown, analysis, system_blocks)
         sections["tor_compliance"] = check_tor_compliance(sections, breakdown)
     except DraftingError:
         raise
@@ -520,21 +519,19 @@ def _condense_to_length(sections, breakdown, analysis, system_blocks):
         if not isinstance(value, str) or key in DRAFT_META_KEYS or not value.strip():
             continue
         normalized_key = key.lower().replace("_", " ").replace("-", " ")
-        if re.search(r"work\s*plan|timeline|schedule|mandatory\s+forms?|forms?|annex(?:es)?|templates?|declarations?", normalized_key):
+        if re.search(r"mandatory\s+forms?|forms?|annex(?:es)?|templates?|declarations?", normalized_key):
             continue
         candidates.append((len(value.split()), key, value))
     if not candidates or not limit or not audit["over_length"]:
         return sections
-    excess = audit["word_count"] - int(limit)
-    candidates.sort(reverse=True)
-    selected = candidates[:5]
-    selected_words = sum(size for size, _key, _value in selected)
-    for size, key, current in selected:
-        cut = min(size, max(1, round(excess * size / selected_words)))
-        target = max(1, size - cut)
+    total_words = sum(size for size, _key, _value in candidates)
+    target_total = int(int(limit) * 0.9)
+    selected_words = sum(size for size, _key, _value in candidates)
+    for size, key, current in candidates:
+        target = max(1, round(target_total * size / selected_words))
         instruction = (
             f"The whole proposal is {audit['word_count']} words, above the {limit} word ToR limit. "
-            f"Rewrite this section to no more than {target} words. Keep all mandatory requirements."
+            f"Rewrite this section to a hard maximum {target} words. Keep all mandatory requirements."
         )
         todo = {"blockers": [{"kind": "length", "text": instruction}], "criteria": []}
         sections[key] = _rewrite_section_for_gate(key, current, todo, analysis or {}, system_blocks or [])
@@ -569,6 +566,15 @@ def _repair_for_quality_gate(
             f"  Quality gate repair: '{key}' — {len(todo['blockers'])} blocker(s), "
             f"{len(todo['criteria'])} criterion gap(s)"
         )
+        pre_repair_words = len(current.split())
+        todo = {**todo, "criteria": [
+            {**row, "criterion": f"{row.get('criterion', '')} (keep the complete answer within {int(pre_repair_words * 1.1)} words)"}
+            for row in todo.get("criteria") or []
+        ]}
+        todo = {**todo, "blockers": list(todo.get("blockers") or []) + [{
+            "kind": "length",
+            "text": f"Keep this section within its pre-repair length of {pre_repair_words} words plus 10% (hard maximum {int(pre_repair_words * 1.1)} words).",
+        }]}
         sections[key] = _rewrite_section_for_gate(
             key, current, todo, analysis or {}, system_blocks
         )
@@ -1505,6 +1511,15 @@ def build_system_blocks(
         logger.info(f"  Drafting the outline the reviewer accepted: {names}")
     else:
         submission_outline = planned_lock_outline
+    if str(submission_type or "").upper() == "EOI" and not any(
+        re.search(r"work\s*plan|workplan|timeline|schedule", str(item.get("heading") or ""), re.I)
+        for item in submission_outline.get("sections") or [] if isinstance(item, dict)
+    ):
+        submission_outline.setdefault("sections", []).append({
+            "key": "work_plan", "heading": "Work plan", "kind": "technical",
+            "page_limit": "", "must_include": [], "route": "technical_proposal_body",
+            "require_gantt": True, "group_id": "", "group_max_words": 400,
+        })
     if submission_outline.get("prescribed") and not outline_is_accepted(accepted_outline):
         names = ", ".join(
             str(item.get("heading") or "")

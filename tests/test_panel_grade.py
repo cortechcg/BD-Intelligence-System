@@ -583,6 +583,39 @@ def test_core_business_is_checked_in_the_firm_profile_not_eligibility():
     assert "section firm_profile" in format_panel_report(grade)
 
 
+def test_panel_grade_prefers_tor_breakdown_criterion_ownership():
+    tor = "The firm's technical and managerial capability is evaluated."
+    sections = {
+        "firm_profile": "Technical and managerial capability is established.",
+        "key_experts": "Named experts have the required capability.",
+        "section_order": [("firm_profile", "Firm Profile"), ("key_experts", "Resources in Staff")],
+        "tor_breakdown": {"criterion_owners": {"Technical and managerial capability": "key_experts"}},
+    }
+    raw = {"evaluation_criteria": [{"criterion": "Technical and managerial capability", "weight_percent": 100,
+                                    "weight_stated": True, "weight_quote": tor}]}
+    grade = assemble_grade(ground_requirements(raw, tor, None), _generous(90), sections, tor, "EOI")
+    assert grade["criteria"][0]["section"] == "key_experts"
+
+
+def test_fractional_panel_score_format_matches_email_subject():
+    from intelligence.panel_grade import format_panel_report
+
+    grade = {"status": READY, "score": 26.7, "headline": "Panel grade 26.7/100 — READY."}
+    assert format_panel_report(grade).startswith("READY FOR REVIEW panel 26.7/100")
+    sent = {}
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(email_report, "build_proposal_docx", lambda *args: None)
+    monkeypatch.setattr(email_report, "_send_email", lambda subject, content, attachment_path=None: sent.update(subject=subject, content=content) or True)
+    email_report.send_proposal_email({
+        "title": "Baseline study", "client": "SOS", "deadline": "2099-12-01", "score": 80,
+        "recommendation": "BID", "source_url": "https://example.org/t", "analysis": {"opportunity": {}, "bid_analysis": {}},
+        "matched_team": {"matched_team": {}}, "budget": {},
+        "proposal_sections": {"panel_grade": grade, "methodology": EVIDENCE},
+    })
+    assert "panel 26.7/100" in sent["subject"]
+    monkeypatch.undo()
+
+
 def test_a_fix_that_quotes_missing_text_is_replaced():
     model = _generous(90)
     model["criteria"][0]["gap"] = 'The methodology still says "unicorn bid" and must be rewritten.'
