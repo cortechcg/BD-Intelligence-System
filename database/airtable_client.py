@@ -253,6 +253,35 @@ def get_past_proposals(limit: int = 20) -> list[dict]:
         return []
 
 
+def get_proposal_library(limit: int = 1000) -> list[dict]:
+    """Every stored past technical proposal / EOI chunk with its metadata.
+
+    Used by intelligence.proposal_exemplars to rank the whole library
+    (topic, sector, client type, geography) without depending on the
+    match_proposals RPC. Raw rows: id, airtable_proposal_id, project_title,
+    won, content_chunk, metadata.
+    """
+    try:
+        rows = _all_rows(
+            "proposal_embeddings",
+            "id,airtable_proposal_id,project_title,won,content_chunk,metadata",
+        )
+    except Exception as e:
+        logger.warning(f"get_proposal_library failed: {e}")
+        return []
+    out = []
+    for row in rows[:limit]:
+        if isinstance(row, dict):
+            meta = row.get("metadata")
+            if isinstance(meta, str):
+                try:
+                    meta = json.loads(meta)
+                except ValueError:
+                    meta = {}
+            out.append({**row, "metadata": _as_dict(meta)})
+    return out
+
+
 def get_winning_proposals(limit: int = 5) -> list[dict]:
     """Fallback after semantic search. Only rows already marked won."""
     try:

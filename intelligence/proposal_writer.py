@@ -1488,6 +1488,19 @@ def _build_guidance_block(
     return "\n\n".join(parts)
 
 
+def _past_bid_exemplars(analysis: dict | None, submission_type: str = "FULL_PROPOSAL") -> str:
+    """Patterns from the most relevant past Cortech proposals / EOIs.
+
+    Retrieved by topic, sector, client type and geography (vector + library
+    ranking) and condensed to structure, scoring language, evidence framing
+    and winning approaches. Facts from other bids are never reusable.
+    """
+    if not analysis:
+        return ""
+    from intelligence.proposal_exemplars import exemplar_guidance_block
+    return exemplar_guidance_block(analysis, submission_type)
+
+
 def _build_untrusted_context_block(
     analysis: dict,
     extra_context: str = "",
@@ -1502,6 +1515,7 @@ def _build_untrusted_context_block(
         + json.dumps(writing_analysis, indent=2, sort_keys=True),
         _eval_criteria_block(analysis, submission_type),
         _build_past_work_context(analysis),
+        _past_bid_exemplars(analysis, submission_type),
     ]
     if extra_context.strip():
         parts.append(extra_context.strip())
