@@ -45,6 +45,7 @@ SECTION_ORDER = [
 ]
 
 _DOCX_SKIP_KEYS = {
+    "cv_recommendations",
     "submission_type",
     "lightweight",
     "lightweight_reason",
@@ -319,10 +320,43 @@ def _insert_toc_field(doc: Document) -> None:
         run._r.append(el)
 
 
+CV_TABLE_HEADERS = ("Role", "Recommended consultant", "Experience & location", "Why best suited", "CV file", "Alternatives")
+
+
+def _write_cv_recommendations(doc: Document, recommendations: list) -> int:
+    """Recommended CVs by Role: one table row per required role."""
+    from intelligence.cv_recommendations import recommendation_rows
+
+    rows = recommendation_rows(recommendations)
+    if not rows:
+        return 0
+    doc.add_heading("Recommended CVs by Role", level=1)
+    note = doc.add_paragraph()
+    note_run = note.add_run(
+        "Internal staffing recommendation from Cortech's CV library, ranked by role fit, "
+        "sector skills, geography, experience, languages and availability. Every detail "
+        "comes from the stored CV record; confirm availability and attach the CVs before submission."
+    )
+    note_run.italic = True
+    table = doc.add_table(rows=1, cols=len(CV_TABLE_HEADERS))
+    table.style = "Table Grid"
+    for cell, header in zip(table.rows[0].cells, CV_TABLE_HEADERS):
+        cell.text = ""
+        run = cell.paragraphs[0].add_run(header)
+        run.bold = True
+    for row in rows:
+        cells = table.add_row().cells
+        values = (row["role"], row["consultant"], row["profile"], row["why"], row["cv"], row["alternatives"])
+        for cell, value in zip(cells, values):
+            cell.text = str(value or "")
+    return len(rows)
+
+
 def build_proposal_docx(
     sections: dict,
     opportunity: dict,
     output_dir: str = "output/proposals",
+    cv_recommendations: list | None = None,
 ) -> str:
     """
     Builds a formatted .docx from a proposal sections dict. Returns the
@@ -390,6 +424,16 @@ def build_proposal_docx(
 
     if sections_included == 0:
         logger.warning("build_proposal_docx: no sections had content — file will be nearly empty")
+
+    recommendations = cv_recommendations
+    if recommendations is None and isinstance(sections.get("cv_recommendations"), list):
+        recommendations = sections.get("cv_recommendations")
+    if recommendations:
+        try:
+            if _write_cv_recommendations(doc, recommendations):
+                doc.add_page_break()
+        except Exception as exc:
+            logger.warning(f"build_proposal_docx: CV recommendations table skipped: {exc}")
 
     grade = sections.get("panel_grade") if isinstance(sections.get("panel_grade"), dict) else None
     if isinstance(grade, dict):

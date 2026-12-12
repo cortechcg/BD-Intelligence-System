@@ -53,6 +53,7 @@ from intelligence.analyzer import analyze_rfp
 from intelligence.bid_scorer import apply_bid_intelligence
 from intelligence.compliance import build_compliance_matrix
 from intelligence.cv_matcher import match_team_to_requirements
+from intelligence.cv_recommendations import load_cv_library
 from intelligence.budget_calculator import calculate_budget
 from intelligence.proposal_writer import (
     DraftingError,
@@ -444,6 +445,7 @@ def _process_opportunity_pipeline(
         persist_stage=persist_opportunity_stage,
         release_for_outline=release_scored_for_outline,
         log_stage=log_stage,
+        load_cv_library=load_cv_library,
     )
     outcome = run_opportunity_pipeline(
         raw_opportunity,

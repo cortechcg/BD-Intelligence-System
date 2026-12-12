@@ -832,9 +832,13 @@ def draft_download_docx(request: Request, url: str = "", version: int = 0):
     analysis = checkpoint.get("analysis") if isinstance(checkpoint.get("analysis"), dict) else {}
     opportunity = analysis.get("opportunity") if isinstance(analysis.get("opportunity"), dict) else {}
     from reporting.docx_builder import build_proposal_docx
+    from intelligence.cv_recommendations import recommendations_for_checkpoint
+    recommendations = recommendations_for_checkpoint(checkpoint, sections)
     try:
         with TemporaryDirectory(prefix="cortech-draft-") as temp_dir:
-            file_path = build_proposal_docx(sections, opportunity, output_dir=temp_dir)
+            file_path = build_proposal_docx(
+                sections, opportunity, output_dir=temp_dir, cv_recommendations=recommendations,
+            )
             content = Path(file_path).read_bytes()
     except Exception as exc:
         logger.warning(f"Could not build the dashboard Word draft: {exc}")

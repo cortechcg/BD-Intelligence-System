@@ -118,6 +118,7 @@ class StageDeps:
     release_for_outline: Callable = lambda *args, **kwargs: True
     log_stage: Callable = log_stage
     grade_panel: Callable = _grade_panel
+    load_cv_library: Callable | None = None
 
 
 @dataclass
@@ -684,6 +685,22 @@ def run_draft_stage(ctx: OpportunityContext, deps: StageDeps) -> OpportunityCont
             "sections": [],
             "criteria": [],
         }
+
+    # Per-role CV shortlist from the consultant library, stored with the
+    # draft so the .docx (email and dashboard download) and the review page
+    # name who is best suited for each role, not just the role.
+    try:
+        from intelligence.cv_recommendations import build_cv_recommendations, _context_from
+        consultants, documents = deps.load_cv_library() if deps.load_cv_library else ([], [])
+        ctx.proposal_sections["cv_recommendations"] = build_cv_recommendations(
+            ctx.matched_team_result,
+            ctx.analysis.get("team_requirements") or [],
+            consultants,
+            documents,
+            opportunity_context=_context_from(ctx.analysis),
+        )
+    except Exception as exc:
+        logger.warning(f"  CV recommendations skipped (non-fatal): {type(exc).__name__}")
 
     ctx.matrix = deps.build_compliance_matrix(
         ctx.analysis, ctx.matched_team_result, ctx.proposal_sections
