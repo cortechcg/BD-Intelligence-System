@@ -195,6 +195,25 @@ def get_all_consultants() -> list[dict]:
         return []
 
 
+def get_cv_documents() -> list[dict]:
+    """Ready, non-archived CV files in the library (id, consultant_id, filename)."""
+    try:
+        res = (
+            _sb()
+            .table("library_documents")
+            .select("id,consultant_id,original_filename,title,status")
+            .eq("kind", "cv")
+            .eq("status", "ready")
+            .is_("archived_at", "null")
+            .limit(2000)
+            .execute()
+        )
+        return [row for row in (res.data or []) if isinstance(row, dict)]
+    except Exception as e:
+        logger.warning(f"get_cv_documents failed: {e}")
+        return []
+
+
 def get_consultant_by_id(record_id: str) -> dict | None:
     if not record_id:
         return None

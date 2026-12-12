@@ -873,6 +873,7 @@ def opportunity_detail(source_url: str) -> dict | None:
         "languages": [x for x in (reqs.get("language_requirements") or []) if isinstance(x, str) and x.strip()],
         "target_groups": [x for x in (opp.get("target_groups") or reqs.get("target_groups") or []) if isinstance(x, str) and x.strip()],
         "matched_team_result": matched_team_res,
+        "cv_recommendations": _cv_recommendations(cp, sections),
         "budget": budget_data,
         "quality_score": quality_score,
         "claim_grounding": claim_grounding,
@@ -1307,3 +1308,13 @@ def bar_rows(
             "tone": tones[i] if i < len(tones) else "",
         })
     return out
+
+
+def _cv_recommendations(checkpoint: dict, sections: dict) -> list[dict]:
+    """Per-role CV shortlist for the review page; [] when unavailable."""
+    try:
+        from intelligence.cv_recommendations import recommendations_for_checkpoint
+        return recommendations_for_checkpoint(checkpoint, sections)
+    except Exception as exc:
+        logger.warning(f"CV recommendations unavailable on the dashboard: {exc}")
+        return []

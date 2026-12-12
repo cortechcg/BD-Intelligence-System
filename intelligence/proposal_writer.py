@@ -65,6 +65,7 @@ class DraftingError(Exception):
 
 
 DRAFT_META_KEYS = frozenset({
+    "cv_recommendations",
     "lightweight",
     "lightweight_reason",
     "submission_type",

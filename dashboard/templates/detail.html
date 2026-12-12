@@ -237,7 +237,53 @@
         <span class="badge-pill badge-pill--good">Roster {{ mtr.get("team_strength_score") }}/100</span>
         {% endif %}
       </div>
-      {% if mtr and mtr.get("roles") %}
+      {% if d.get("cv_recommendations") %}
+      <p class="small muted">Recommended CVs by role, ranked from the CV library on role fit, sector skills, geography, experience, languages and availability. Every detail comes from the stored CV.</p>
+      <ul class="match-list" aria-label="Recommended CVs by role">
+        {% for rec in d.get("cv_recommendations") %}
+        {% set best = rec.get("recommended") %}
+        {% set score_pct = (best.get("fit") if best and best.get("fit") is not none else 0) | int %}
+        <li>
+          <details class="match-row cv-rec">
+            <summary>
+              <div class="match-row__top">
+                <span class="match-row__role">{{ rec.get("role") or "Required role" }}</span>
+                {% if rec.get("gap_flagged") or not best %}
+                  <span class="badge-pill badge-pill--danger">Gap · recruit</span>
+                {% elif (best.get("availability") or "") == "Available" %}
+                  <span class="badge-pill badge-pill--good">Available</span>
+                {% else %}
+                  <span class="badge-pill badge-pill--warn">{{ best.get("availability") or "Unknown" }}</span>
+                {% endif %}
+              </div>
+              <div class="match-row__who">
+                <span>{{ best.get("name") if best else "No CV in the library clears the bar" }}</span>
+                <span class="mono">fit {{ score_pct }}/100</span>
+              </div>
+              <div class="match-bar" aria-label="Role fit {{ score_pct }} percent">
+                <div class="match-bar__fill {% if score_pct < 55 %}match-bar__fill--warn{% endif %}" style="width: {{ [100, [0, score_pct]|max]|min }}%"></div>
+              </div>
+            </summary>
+            <div class="match-row__body">
+              {% if best %}
+                {% for c in rec.get("candidates") or [] %}
+                <div class="cv-rec__cand">
+                  <div><strong>{% if loop.first %}Recommended: {% else %}Alternative: {% endif %}{{ c.get("name") }}</strong> · {{ c.get("title") or "Consultant" }} · fit {{ c.get("fit") }}/100{% if c.get("years_experience") is not none %} · {{ c.get("years_experience") }} yrs{% endif %}{% if c.get("based_in") %} · {{ c.get("based_in") }}{% endif %}</div>
+                  {% if c.get("why") %}<div>Why: {{ c.get("why") | join("; ") }}</div>{% endif %}
+                  {% if c.get("missing") %}<div class="small muted">Check: {{ c.get("missing") | join("; ") }}</div>{% endif %}
+                  {% set cv = c.get("cv") or {} %}
+                  {% if cv.get("url") %}<div><a href="{{ cv.get('url') }}">CV: {{ cv.get("label") }}</a></div>{% elif cv.get("label") %}<div class="small muted">{{ cv.get("label") }}</div>{% endif %}
+                </div>
+                {% endfor %}
+              {% else %}
+                <div>Roster gap. {{ rec.get("gap_reason") or "This role needs someone from outside." }}</div>
+              {% endif %}
+            </div>
+          </details>
+        </li>
+        {% endfor %}
+      </ul>
+      {% elif mtr and mtr.get("roles") %}
       <ul class="match-list">
         {% for r in mtr.get("roles", []) %}
         {% set best = r.get("recommended") or (r.get("candidates")[0] if r.get("candidates") else none) %}

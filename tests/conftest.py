@@ -31,3 +31,13 @@ def _no_paid_model_calls(request, monkeypatch):
     # own construction test (no network) still runs.
     monkeypatch.setattr(utils.llm, "get_anthropic_client", _refuse)
     monkeypatch.setattr(populate_airtable, "get_anthropic_client", _refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_cv_library(request, monkeypatch):
+    """Offline tests never read the live consultant library."""
+    if request.node.path.name.startswith("test_live_"):
+        return
+    import intelligence.cv_recommendations as cv_recs
+
+    monkeypatch.setattr(cv_recs, "load_cv_library", lambda force=False: ([], []))
