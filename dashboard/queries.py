@@ -809,7 +809,7 @@ def opportunity_detail(source_url: str) -> dict | None:
 
     _skip_meta = {
         "lightweight", "lightweight_reason", "submission_type", "quality_score",
-        "claim_grounding", "tender_brief", "win_strategy", "document_lock",
+        "claim_grounding", "tender_brief", "win_strategy", "document_lock", "eligibility_check", "extraction_warnings",
         "section_order", "omitted_financial", "submission_outline", "requirement_alignment",
         "quality_gate", "panel_grade", "committee_grade", "claim_sheet", "draft_editor", "format_compliance",
         "required_attachments", "required_forms", "proposal_versions", "review_pack",

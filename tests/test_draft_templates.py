@@ -73,10 +73,11 @@ def test_edited_sections_become_the_outline_for_this_opportunity():
     assert outline["id"] == "custom"
     assert outline["source"] == "custom"
     assert outline["submission_type"] == "EOI"
+    # An EOI no longer gets a forced "Work plan": none of these headings,
+    # and no tender text, asks for one.
     assert [item["heading"] for item in outline["sections"]] == [
         "Firm profile",
         "Proposed approach",
-        "Work plan",
     ]
     assert outline["sections"][0]["page_limit"] == "3 pages"
     assert outline["sections"][0]["must_include"] == ["Registration in Somalia"]

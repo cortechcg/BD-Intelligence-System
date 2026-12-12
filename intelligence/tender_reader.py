@@ -26,6 +26,7 @@ import re
 from loguru import logger
 
 from config import CLAUDE_MODEL, CLAUDE_MODEL_PROPOSAL
+from intelligence.page_budget import WORDS_PER_PAGE  # noqa: F401  (re-exported)
 from utils.llm import cached_tokens, complete, finish_reason, get_text, loads_json_object, usage_totals
 from utils.errors import SpendCapError
 from utils.money_scrub import redact_monetary_amounts, strip_monetary_amounts
@@ -416,11 +417,27 @@ def _team_evidence(matched_team_result: dict | None) -> str:
     )
 
 
+def _record_error(errors: list | None, stage: str, error, detail: str = "") -> None:
+    """Log an extraction failure and keep it for the reviewer.
+
+    Brief, lock, and strategy failures are non-fatal (a draft must still be
+    produced before a deadline) but they must never be silent: the draft that
+    follows is weaker, and the reviewer has to know why.
+    """
+    kind = type(error).__name__ if isinstance(error, BaseException) else "Error"
+    message = " ".join(str(error or "").split())[:300]
+    text = f"{stage} failed ({kind}): {message}" + (f" — {detail}" if detail else "")
+    logger.warning(f"  {text}")
+    if errors is not None:
+        errors.append({"stage": stage, "error": kind, "message": message, "detail": detail})
+
+
 def build_tor_brief(
     tor_text: str,
     analysis: dict,
     doc_block: str = None,
     submission_type: str = "FULL_PROPOSAL",
+    errors: list | None = None,
 ) -> str:
     """
     Read the tender documents and return the compliance brief that every
@@ -475,7 +492,7 @@ def build_tor_brief(
     except SpendCapError:
         raise
     except Exception as e:
-        logger.warning(f"  ToR comprehension pass failed (non-fatal): {e}")
+        _record_error(errors, "tender_brief", e, "writers fall back to the extracted analysis")
         return ""
 
     brief, removed = strip_monetary_amounts(get_text(response).strip())
@@ -485,7 +502,16 @@ def build_tor_brief(
             "so they cannot reach the draft"
         )
     if not brief:
+        _record_error(
+            errors, "tender_brief", "empty reply",
+            f"finish_reason={finish_reason(response) or 'unknown'}",
+        )
         return ""
+    if finish_reason(response) in ("max_tokens", "length"):
+        _record_error(
+            errors, "tender_brief", "brief truncated at the token limit",
+            "later headings of the brief may be missing",
+        )
 
     inp, out = usage_totals(response)
     logger.info(
@@ -525,10 +551,17 @@ def _lock_list(value) -> list[str]:
     for item in items:
         if isinstance(item, dict):
             heading = _clean_lock_value(
-                item.get("heading") or item.get("title") or ""
+                item.get("heading") or item.get("title") or item.get("name")
+                or item.get("requirement") or item.get("criterion")
+                or item.get("condition") or item.get("text") or ""
             )
             page = _clean_lock_value(item.get("page_limit") or "")
+            weight = _clean_lock_value(
+                item.get("weight") if item.get("weight") not in (None, "") else item.get("weight_percent")
+            )
             text = f"{heading} ({page})" if heading and page else heading
+            if text and weight:
+                text = f"{text} [weight {weight}{'' if weight.endswith('%') or not weight.replace('.', '', 1).isdigit() else '%'}]"
         else:
             text = _clean_lock_value(item)
         if text:
@@ -536,8 +569,68 @@ def _lock_list(value) -> list[str]:
     return cleaned
 
 
+# A complex ToR can list 30+ deliverables, criteria, or sections. Truncating
+# the lock at 8-12 items silently dropped the rest from every writer's card.
+LOCK_LIST_LIMIT = 60
+LOCK_SECTION_LIMIT = 40
+
+
+def _format_submission_format(value) -> str:
+    if isinstance(value, dict):
+        parts = []
+        for key, label in (
+            ("copies", "copies"),
+            ("file_type", "file type"),
+            ("language", "language"),
+            ("envelope", "envelopes / separation"),
+            ("mechanism", "mechanism"),
+            ("address", "address"),
+        ):
+            text = _clean_lock_value(value.get(key))
+            if text:
+                parts.append(f"{label}: {text}")
+        for key, raw in value.items():
+            if key in {"copies", "file_type", "language", "envelope", "mechanism", "address"}:
+                continue
+            text = _clean_lock_value(raw if not isinstance(raw, (list, dict)) else "; ".join(_lock_list(raw)))
+            if text:
+                parts.append(f"{str(key).replace('_', ' ')}: {text}")
+        return "; ".join(parts)
+    if isinstance(value, list):
+        return "; ".join(_lock_list(value))
+    return _clean_lock_value(value)
+
+
+def _format_evaluation_method(value) -> str:
+    if not isinstance(value, dict):
+        return _clean_lock_value(value)
+    parts = []
+    method = _clean_lock_value(value.get("method"))
+    if method:
+        parts.append(method)
+    tech = value.get("technical_weight_percent")
+    fin = value.get("financial_weight_percent")
+    if tech not in (None, "") or fin not in (None, ""):
+        parts.append(
+            f"technical {_clean_lock_value(tech) or '?'}% / financial {_clean_lock_value(fin) or '?'}%"
+        )
+    mark = _clean_lock_value(value.get("technical_pass_mark"))
+    if mark:
+        out_of = _clean_lock_value(value.get("technical_max_score"))
+        parts.append(
+            f"minimum technical pass mark {mark}" + (f" of {out_of}" if out_of else "")
+            + " — a technical score below this is eliminated"
+        )
+    return "; ".join(parts)
+
+
 def format_document_lock(lock: dict) -> str:
-    """Turn the JSON lock into the writers' assignment card."""
+    """Turn the JSON lock into the writers' assignment card.
+
+    Hard constraints (eligibility, page and word limits, deadline, and the
+    submission format) are printed with the scope so a writer or reviewer
+    can never miss them. No list is clipped to a handful of items.
+    """
     if not isinstance(lock, dict) or not lock:
         return ""
     lines = ["DOCUMENT LOCK — THIS is the assignment. House style and past proposals cannot replace it."]
@@ -557,14 +650,50 @@ def format_document_lock(lock: dict) -> str:
         ("target_groups", "Target groups"),
         ("deliverables", "Deliverables"),
         ("prescribed_sections", "Prescribed written sections"),
+        ("required_sections", "Required sections"),
         ("required_attachments", "Attachments (not chapters)"),
         ("scored_or_shortlisting_criteria", "Scored or shortlisting criteria"),
+        ("evaluation_criteria", "Evaluation criteria (with stated weights)"),
         ("vocabulary_lock", "Vocabulary to use unchanged"),
         ("must_not", "Must not"),
     ):
+        if key == "required_sections" and _lock_list(lock.get("prescribed_sections")):
+            continue
         items = _lock_list(lock.get(key))
+        limit = LOCK_SECTION_LIMIT if key in {"prescribed_sections", "required_sections"} else LOCK_LIST_LIMIT
         if items:
-            lines.append(f"- {label}: " + "; ".join(items[:12]))
+            shown = items[:limit]
+            more = len(items) - len(shown)
+            lines.append(
+                f"- {label}: " + "; ".join(shown)
+                + (f"; (+{more} more in the tender — read them there)" if more > 0 else "")
+            )
+
+    hard = []
+    eligibility = _lock_list(lock.get("eligibility"))
+    if eligibility:
+        hard.append("- Eligibility (who may bid; prove each one, never claim one we do not meet): " + "; ".join(eligibility[:LOCK_LIST_LIMIT]))
+    disqualifiers = _lock_list(lock.get("disqualifiers"))
+    if disqualifiers:
+        hard.append("- Disqualifiers (any one voids the bid): " + "; ".join(disqualifiers[:LOCK_LIST_LIMIT]))
+    method = _format_evaluation_method(lock.get("evaluation_method"))
+    if method:
+        hard.append(f"- Evaluation method: {method}")
+    for key, label in (
+        ("page_limit", "Page limit (binding)"),
+        ("word_limit", "Word limit (binding)"),
+        ("deadline", "Submission deadline"),
+    ):
+        value = _clean_lock_value(lock.get(key))
+        if value:
+            hard.append(f"- {label}: {value}")
+    submission_format = _format_submission_format(lock.get("submission_format"))
+    if submission_format:
+        hard.append(f"- Submission format: {submission_format}")
+    if hard:
+        lines.append("HARD CONSTRAINTS — breaking any of these can disqualify the bid:")
+        lines.extend(hard)
+
     if _lock_list(lock.get("prescribed_sections")):
         lines.append(
             "- Structure rule: write a COMPLETE, full-length {stage} under "
@@ -576,6 +705,75 @@ def format_document_lock(lock: dict) -> str:
             )
         )
     return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def merge_analysis_into_lock(lock: dict | None, analysis: dict | None) -> dict:
+    """Fill hard-constraint fields the lock pass left empty from the analysis.
+
+    The analyzer and the lock pass read the same pack; when the lock misses
+    a page limit, deadline, eligibility rule, or evaluation method that the
+    analyzer caught, writers must still see it. Lock values always win.
+    """
+    merged = dict(lock) if isinstance(lock, dict) else {}
+    analysis = analysis if isinstance(analysis, dict) else {}
+    submission = analysis.get("submission_requirements")
+    submission = submission if isinstance(submission, dict) else {}
+    opportunity = analysis.get("opportunity")
+    opportunity = opportunity if isinstance(opportunity, dict) else {}
+    eligibility = analysis.get("eligibility")
+    eligibility = eligibility if isinstance(eligibility, dict) else {}
+
+    if not _lock_list(merged.get("eligibility")):
+        rows = list(_lock_list(eligibility.get("requirements")))
+        rows.extend(_lock_list(eligibility.get("joint_venture_conditions")))
+        rows.extend(_lock_list(eligibility.get("nationality_restrictions")))
+        if eligibility.get("joint_venture_allowed") is False and not any(
+            re.search(r"joint venture|consortium|\bjv\b", r, re.I) for r in rows
+        ):
+            rows.append("Joint ventures / consortia are not allowed")
+        countries = _lock_list(eligibility.get("registration_countries"))
+        if eligibility.get("local_registration_required") and countries and not any(
+            re.search(r"regist|incorporat", r, re.I) for r in rows
+        ):
+            rows.append("Firm must be registered in " + ", ".join(countries))
+        if rows:
+            merged["eligibility"] = rows
+    if not _lock_list(merged.get("disqualifiers")):
+        rows = list(_lock_list(eligibility.get("disqualifiers")))
+        rows.extend(
+            r for r in _lock_list(submission.get("disqualifying_conditions")) if r not in rows
+        )
+        if rows:
+            merged["disqualifiers"] = rows
+    method = analysis.get("evaluation_method")
+    if not merged.get("evaluation_method") and isinstance(method, dict) and any(
+        method.get(k) not in (None, "", []) for k in (
+            "method", "technical_weight_percent", "financial_weight_percent", "technical_pass_mark",
+        )
+    ):
+        merged["evaluation_method"] = dict(method)
+    if not _clean_lock_value(merged.get("page_limit")):
+        pages = submission.get("technical_proposal_page_limit")
+        if pages not in (None, "", 0):
+            number = float(pages) if isinstance(pages, (int, float)) else None
+            merged["page_limit"] = (
+                f"{number:g} pages (technical proposal)" if number is not None else str(pages)
+            )
+    if not _clean_lock_value(merged.get("word_limit")) and submission.get("word_limit"):
+        merged["word_limit"] = str(submission.get("word_limit"))
+    if not _clean_lock_value(merged.get("deadline")) and opportunity.get("submission_deadline"):
+        merged["deadline"] = str(opportunity.get("submission_deadline"))
+    if not merged.get("evaluation_criteria"):
+        criteria = analysis.get("evaluation_criteria")
+        if isinstance(criteria, list) and criteria:
+            merged["evaluation_criteria"] = [
+                {
+                    "name": str(c.get("criterion") or c.get("name") or ""),
+                    "weight": c.get("weight_percent"),
+                }
+                for c in criteria if isinstance(c, dict) and (c.get("criterion") or c.get("name"))
+            ]
+    return merged
 
 
 _PAGE_LIMIT_RE = re.compile(
@@ -619,8 +817,11 @@ _LEADING_ORDINAL_RE = re.compile(
     r"[.)]\s+",
     re.I,
 )
-WORDS_PER_PAGE = 300
 _FORMAT_META_KEYS = {
+    "eligibility_check",
+    "extraction_warnings",
+    "tor_breakdown",
+    "tor_compliance",
     "submission_type",
     "lightweight",
     "lightweight_reason",
@@ -771,6 +972,8 @@ def _section_slug(heading: str, used: set[str] | None = None) -> str:
         "claim_grounding", "tender_brief", "win_strategy", "document_lock",
         "section_order", "omitted_financial", "submission_outline",
         "required_attachments", "required_forms", "format_compliance",
+        "eligibility_check", "extraction_warnings", "tor_breakdown",
+        "tor_compliance",
     }
     if slug in reserved:
         slug = f"tor_{slug}"
@@ -1050,15 +1253,185 @@ def _is_envelope_parent(heading: str) -> bool:
     }
 
 
+_SAFEGUARDING_RE = re.compile(
+    r"safeguard|\bpsea\b|sexual exploitation|sexual abuse|sexual harassment|"
+    r"child protection|child labou?r|code of conduct|do no harm",
+    re.I,
+)
+_WORK_PLAN_TERMS = (
+    r"work[ -]?plans?|workplans?|gantt(?: chart)?|activity schedule|"
+    r"implementation schedule|schedule of activities|time ?lines?|"
+    r"time[- ]?frame|chronogram"
+)
+_WORK_PLAN_HEADING_RE = re.compile(rf"\b(?:{_WORK_PLAN_TERMS})\b", re.I)
+_GANTT_TERMS_RE = re.compile(r"\bgantt\b|activity schedule|chronogram|bar chart", re.I)
+# "Do not include a work plan", "a detailed work plan is not required at this
+# stage", "methodology and work plan will be requested at RFP stage".
+_WORK_PLAN_FORBIDDEN_RE = re.compile(
+    rf"(?:\b(?:do not|don't|should not|shall not|must not|need not|no need to)\s+"
+    rf"(?:include|submit|provide|attach|send|prepare)\b[^.\n]{{0,80}}?\b(?:{_WORK_PLAN_TERMS})\b)"
+    rf"|(?:\b(?:{_WORK_PLAN_TERMS})\b[^.\n]{{0,60}}?\b(?:is|are|will be)\s+(?:not\s+(?:required|requested|needed|expected)"
+    rf"|requested\s+(?:only\s+)?(?:at|during|in)\s+(?:the\s+)?(?:rfp|proposal|second|next|later)))"
+    rf"|(?:\bno\s+(?:detailed\s+)?(?:{_WORK_PLAN_TERMS})\b)"
+    rf"|(?:\bwithout\s+(?:a\s+)?(?:detailed\s+)?(?:{_WORK_PLAN_TERMS})\b)",
+    re.I,
+)
+# "The EOI shall include ... a brief work plan", "applicants should submit
+# an indicative timeline / Gantt chart".
+_WORK_PLAN_REQUESTED_RE = re.compile(
+    rf"\b(?:eoi|expression of interest|submission|application|applicants?|firms?|bidders?|consultants?|"
+    rf"interested (?:firms|parties|consultants)|shall|should|must|required to|are requested to|are invited to)\b"
+    rf"[^.\n]{{0,140}}?\b(?:include|contain|submit|provide|present|attach|outline|propose|indicate)s?\b"
+    rf"[^.\n]{{0,100}}?\b(?:{_WORK_PLAN_TERMS})\b",
+    re.I,
+)
+
+
+def _text_of(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return " ".join(_text_of(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return " ".join(_text_of(v) for v in value)
+    return str(value)
+
+
+def _submission_contents_text(lock: dict, analysis: dict) -> str:
+    """What the bidder must SUBMIT: prescribed/required sections and contents."""
+    submission = analysis.get("submission_requirements")
+    submission = submission if isinstance(submission, dict) else {}
+    return " ".join(
+        _text_of(v) for v in (
+            lock.get("prescribed_sections"),
+            lock.get("required_sections"),
+            submission.get("prescribed_proposal_sections"),
+        )
+    )
+
+
+def eoi_work_plan_request(
+    lock: dict | None,
+    analysis: dict | None = None,
+    tor_text: str = "",
+    brief: str = "",
+) -> dict:
+    """Does THIS EOI/REOI ask for a work plan / timeline / Gantt chart?
+
+    Returns {"requested": bool, "forbidden": bool, "gantt": bool, "reason": str}.
+    An EOI only gets a work plan when the documents ask for one in the
+    submission contents (a prescribed heading or an explicit instruction).
+    Anything that forbids it at this stage wins over a request.
+    """
+    lock = lock if isinstance(lock, dict) else {}
+    analysis = analysis if isinstance(analysis, dict) else {}
+    must_not = _text_of(lock.get("must_not"))
+    sources = " \n ".join(
+        t for t in (str(tor_text or ""), str(brief or ""), must_not) if t
+    )
+    if _WORK_PLAN_FORBIDDEN_RE.search(sources) or (
+        must_not and _WORK_PLAN_HEADING_RE.search(must_not)
+    ):
+        return {"requested": False, "forbidden": True, "gantt": False,
+                "reason": "the tender says not to include a work plan at this stage"}
+    contents = _submission_contents_text(lock, analysis)
+    match = _WORK_PLAN_HEADING_RE.search(contents)
+    if match:
+        return {
+            "requested": True, "forbidden": False,
+            "gantt": bool(_GANTT_TERMS_RE.search(contents)),
+            "reason": f"the submission contents list '{match.group(0)}'",
+        }
+    source = next(
+        (str(t) for t in (tor_text, brief) if t and _WORK_PLAN_REQUESTED_RE.search(str(t))), ""
+    )
+    match = _WORK_PLAN_REQUESTED_RE.search(source) if source else None
+    if match:
+        # The whole sentence, so "... a work plan and an indicative Gantt chart"
+        # is recognised as a Gantt request, not only a work plan.
+        end = re.search(r"[.\n]", source[match.end():])
+        sentence = source[match.start(): match.end() + (end.start() if end else len(source) - match.end())]
+        return {
+            "requested": True, "forbidden": False,
+            "gantt": bool(_GANTT_TERMS_RE.search(sentence)),
+            "reason": "the tender asks for it: " + " ".join(sentence.split())[:160],
+        }
+    return {"requested": False, "forbidden": False, "gantt": False,
+            "reason": "the tender does not ask for a work plan in the EOI"}
+
+
+def ensure_eoi_work_plan(
+    outline: dict,
+    request: dict,
+) -> dict:
+    """Append a Work plan section to an EOI outline only when it was asked for."""
+    if not isinstance(outline, dict) or not isinstance(request, dict):
+        return outline
+    sections = outline.get("sections")
+    if not isinstance(sections, list):
+        return outline
+    if request.get("forbidden"):
+        for item in sections:
+            if isinstance(item, dict) and item.get("route") != "work_plan":
+                item["require_gantt"] = False
+        return outline
+    if not request.get("requested"):
+        return outline
+    if any(
+        isinstance(item, dict) and _WORK_PLAN_HEADING_RE.search(str(item.get("heading") or ""))
+        for item in sections
+    ):
+        return outline
+    used = {str(item.get("key")) for item in sections if isinstance(item, dict)}
+    sections.append({
+        "key": _section_slug("Work plan", used), "heading": "Work plan", "kind": "technical",
+        "page_limit": "", "must_include": [], "route": "work_plan",
+        "require_gantt": bool(request.get("gantt")), "group_id": "", "group_max_words": 400,
+    })
+    return outline
+
+
+def _safeguarding_sources(lock: dict, analysis: dict, tor_text: str, brief: str) -> str:
+    """Every place the tender's own words can reach the outline planner."""
+    requirements = analysis.get("requirements")
+    requirements = requirements if isinstance(requirements, dict) else {}
+    submission = analysis.get("submission_requirements")
+    submission = submission if isinstance(submission, dict) else {}
+    lock_keys = (
+        "tor_text", "source_text", "purpose_one_sentence", "deliverables",
+        "evaluation_criteria", "scored_or_shortlisting_criteria", "eligibility",
+        "disqualifiers", "required_attachments", "prescribed_sections",
+        "required_sections", "must_not", "vocabulary_lock", "target_groups",
+    )
+    parts = [str(tor_text or ""), str(brief or "")]
+    parts.extend(_text_of(lock.get(k)) for k in lock_keys)
+    parts.extend(_text_of(v) for v in (
+        analysis.get("tor_text"), analysis.get("terms_of_reference"),
+        analysis.get("description"), analysis.get("evaluation_criteria"),
+        analysis.get("eligibility"), requirements.get("certifications"),
+        requirements.get("technical"), requirements.get("methodology_requirements"),
+        submission.get("required_annexes"), submission.get("disqualifying_conditions"),
+        submission.get("prescribed_proposal_sections"),
+    ))
+    return " ".join(p for p in parts if p)
+
+
 def plan_draft_outline(
     lock: dict | None,
     analysis: dict | None = None,
     submission_type: str = "FULL_PROPOSAL",
+    tor_text: str = "",
+    brief: str = "",
 ) -> dict:
     """Turn the tender's stated submission format into the draft outline.
 
     House structure is used only when the documents prescribe nothing.
     Financial envelopes are listed for reviewers and never drafted.
+    tor_text and brief are the tender's own words; safeguarding and the EOI
+    work-plan rule read them (and the lock and analysis fields), never a
+    field that does not exist.
     """
     lock = lock if isinstance(lock, dict) else {}
     analysis = analysis if isinstance(analysis, dict) else {}
@@ -1085,13 +1458,8 @@ def plan_draft_outline(
         attachments.extend(extra)
     attachments.extend(_lock_list(lock.get("required_attachments")))
 
-    tor_text = " ".join(str(value or "") for value in (
-        lock.get("tor_text"), lock.get("source_text"), analysis.get("tor_text"),
-        analysis.get("terms_of_reference"), analysis.get("description"),
-    ))
-    safeguarding_required = bool(re.search(
-        r"safeguard|psea|sexual exploitation|child protection|child labour|child labor|code of conduct",
-        tor_text, re.I,
+    safeguarding_required = bool(_SAFEGUARDING_RE.search(
+        _safeguarding_sources(lock, analysis, tor_text, brief)
     ))
 
     seen: set[str] = set()
@@ -1145,15 +1513,13 @@ def plan_draft_outline(
         )
         qa.setdefault("must_include", []).append(qa["safeguarding_prompt"])
 
-    if str(submission_type or "").upper() == "EOI" and not any(
-        re.search(r"work\s*plan|workplan|timeline|schedule", item["heading"], re.I)
-        for item in sections
-    ):
-        sections.append({
-            "key": "work_plan", "heading": "Work plan", "kind": "technical",
-            "page_limit": "", "must_include": [], "route": "technical_proposal_body",
-            "require_gantt": True, "group_id": "", "group_max_words": 400,
-        })
+    is_eoi = str(submission_type or "").upper() == "EOI"
+    work_plan_request = (
+        eoi_work_plan_request(lock, analysis, tor_text=tor_text, brief=brief)
+        if is_eoi else {"requested": True, "forbidden": False, "gantt": True, "reason": ""}
+    )
+    if is_eoi:
+        ensure_eoi_work_plan({"sections": sections}, work_plan_request)
 
     criteria = lock.get("evaluation_criteria") or analysis.get("evaluation_criteria") or []
     if isinstance(criteria, list):
@@ -1187,10 +1553,15 @@ def plan_draft_outline(
         lock["criterion_owners"] = criterion_owners
 
     sibling_routes = {item["route"] for item in sections}
-    if "work_plan" not in sibling_routes:
+    if "work_plan" not in sibling_routes and (
+        not is_eoi or (work_plan_request.get("requested") and work_plan_request.get("gantt"))
+    ):
         for item in sections:
             if item["route"] == "technical_proposal_body":
                 item["require_gantt"] = True
+    if is_eoi and work_plan_request.get("forbidden"):
+        for item in sections:
+            item["require_gantt"] = False
 
     seen_attach: set[str] = set()
     required_attachments = []
@@ -1224,13 +1595,17 @@ def plan_draft_outline(
         # "Technical proposal" alone names the envelope, not the section list.
         prescribed = False
 
-    return {
+    result = {
         "prescribed": prescribed,
         "sections": sections if prescribed else [],
         "omitted_financial": [item["heading"] for item in financial],
         "required_attachments": required_attachments,
         "required_forms": required_forms,
     }
+    if is_eoi:
+        result["work_plan_required"] = bool(work_plan_request.get("requested"))
+        result["work_plan_reason"] = work_plan_request.get("reason") or ""
+    return result
 
 
 def build_format_compliance(sections: dict, outline: dict | None = None) -> dict:
@@ -1328,8 +1703,12 @@ def extract_document_lock(
     analysis: dict,
     doc_block: str = None,
     submission_type: str = "FULL_PROPOSAL",
+    errors: list | None = None,
 ) -> dict:
-    """JSON assignment card from the full tender pack. Empty dict on failure."""
+    """JSON assignment card from the full tender pack. Empty dict on failure.
+
+    Failures are logged and appended to errors (when given) for the reviewer.
+    """
     block = doc_block if doc_block is not None else tender_documents_block(tor_text)
     if not block:
         return {}
@@ -1350,6 +1729,8 @@ Return ONLY valid JSON:
   "deliverables": [],
   "evaluation_criteria": [{{"name": "", "weight": "", "sub_criteria": []}}],
   "eligibility": [],
+  "disqualifiers": [],
+  "evaluation_method": {{"method": "", "technical_weight_percent": null, "financial_weight_percent": null, "technical_pass_mark": null, "technical_max_score": null}},
   "submission_format": {{"copies": "", "file_type": "", "language": "", "envelope": ""}},
   "deadline": "",
   "page_limit": "",
@@ -1387,12 +1768,18 @@ tender nests them under a parent.
 scored_or_shortlisting_criteria = how THIS submission is judged, not OECD-DAC
 questions the consultant would later apply to a project.
 evaluation_criteria includes each scored criterion, its stated weight, and
-all sub-criteria. eligibility lists bidder eligibility conditions. Extract
-submission_format copies, file_type, language, and envelope/separation rules;
-deadline, page_limit, word_limit, and required_sections verbatim where stated.
-Keep geography/deliverables/criteria/vocabulary/must_not to at most 8 short
-items. prescribed_sections: at most 12 objects. purpose_one_sentence under
-40 words. Return compact JSON only — no markdown fences, no commentary.
+all sub-criteria. eligibility lists every bidder eligibility condition
+(registration, years in business, similar assignments, JV/consortium rules,
+nationality). disqualifiers lists every condition that voids a bid.
+evaluation_method: QCBS/QBS/LCS/FBS/CQS/LPTA, the technical/financial weight
+split, and the minimum technical pass mark exactly as stated (null if not
+stated). Extract submission_format copies, file_type, language, and
+envelope/separation rules; deadline, page_limit, word_limit, and
+required_sections verbatim where stated.
+List EVERY item the documents state — do not drop deliverables, criteria,
+eligibility conditions, or sections to save space. Keep each item short
+(under 25 words). purpose_one_sentence under 40 words. Return compact JSON
+only — no markdown fences, no commentary.
 """
     user = (
         f"TENDER DOCUMENT DATA:\n{block}\n\n"
@@ -1406,7 +1793,9 @@ items. prescribed_sections: at most 12 objects. purpose_one_sentence under
     def _lock_call(msgs):
         return complete(
             model=CLAUDE_MODEL,
-            max_tokens=4096,
+            # Uncapped lists on a complex ToR (30+ deliverables and criteria)
+            # overflowed 4096 and forced a truncated-JSON retry.
+            max_tokens=8192,
             stage="document_lock",
             system=_TENDER_READER_SYSTEM,
             messages=msgs,
@@ -1417,13 +1806,17 @@ items. prescribed_sections: at most 12 objects. purpose_one_sentence under
     except SpendCapError:
         raise
     except Exception as e:
-        logger.warning(f"  Document-lock pass failed (non-fatal): {e}")
+        _record_error(errors, "document_lock", e, "drafting continues without the assignment card")
         return {}
     raw = get_text(response).strip()
     lock = None
     try:
         lock = loads_json_object(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as e:
+        logger.info(
+            f"  Document lock reply was not valid JSON ({type(e).__name__}: "
+            f"{str(e)[:120]}; finish_reason={finish_reason(response) or 'unknown'}) — retrying once"
+        )
         lock = None
     if not lock:
         try:
@@ -1438,18 +1831,25 @@ items. prescribed_sections: at most 12 objects. purpose_one_sentence under
                             if finish_reason(response) in ("max_tokens", "length")
                             else "."
                         )
-                        + " Return ONLY the JSON object. prescribed_sections: "
-                        "at most 12 objects. Other arrays: at most 8 short items."
+                        + " Return ONLY the JSON object. Keep every item, but "
+                        "shorten each to under 15 words and drop commentary."
                     ),
                 },
             ])
             lock = loads_json_object(get_text(response))
         except SpendCapError:
             raise
-        except Exception:
-            logger.warning("  Document lock was not valid JSON — continuing without it")
+        except Exception as e:
+            _record_error(
+                errors, "document_lock", e,
+                "the reply was not valid JSON after one retry; drafting continues without the assignment card",
+            )
             return {}
     if not isinstance(lock, dict):
+        _record_error(
+            errors, "document_lock", f"expected a JSON object, got {type(lock).__name__}",
+            "drafting continues without the assignment card",
+        )
         return {}
     if lock:
         logger.success("  Document lock extracted from the tender pack")
@@ -1477,6 +1877,7 @@ def build_win_strategy(
     extra_context: str = "",
     submission_type: str = "FULL_PROPOSAL",
     matched_team_result: dict | None = None,
+    errors: list | None = None,
 ) -> str:
     """
     Turn the reading brief into one shared win thesis every section executes.
@@ -1528,7 +1929,7 @@ def build_win_strategy(
     except SpendCapError:
         raise
     except Exception as e:
-        logger.warning(f"  Win-strategy pass failed (non-fatal): {e}")
+        _record_error(errors, "win_strategy", e, "sections are drafted without a shared win thesis")
         return ""
 
     strategy, removed = strip_monetary_amounts(get_text(response).strip())
@@ -1538,6 +1939,10 @@ def build_win_strategy(
             "so they cannot reach the draft"
         )
     if not strategy:
+        _record_error(
+            errors, "win_strategy", "empty reply",
+            f"finish_reason={finish_reason(response) or 'unknown'}",
+        )
         return ""
 
     inp, out = usage_totals(response)

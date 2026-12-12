@@ -17,7 +17,7 @@ from intelligence.tender_reader import build_format_compliance
 
 _META = {
     "submission_type", "lightweight", "lightweight_reason", "quality_score",
-    "claim_grounding", "tender_brief", "win_strategy", "document_lock",
+    "claim_grounding", "tender_brief", "win_strategy", "document_lock", "eligibility_check", "extraction_warnings",
     "section_order", "omitted_financial", "submission_outline",
     "required_attachments", "required_forms", "format_compliance",
     "requirement_alignment", "claim_sheet", "draft_editor", "committee_grade",
