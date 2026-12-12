@@ -74,7 +74,7 @@
   </div>
   <div class="row">
     <a class="btn" href="{{ url_detail }}?url={{ opp_url | urlencode }}">Open the review</a>
-    <a class="btn btn--quiet" href="{{ url_draft }}?url={{ opp_url | urlencode }}">Download draft (.md)</a>
+    <a class="btn btn--quiet" href="/draft/docx?url={{ opp_url | urlencode }}" download>Download draft (Word .docx)</a>
   </div>
 </div>
 {% endif %}
@@ -172,7 +172,7 @@
         </a>
       {% endif %}
       {% if d.has_draft %}
-        <a class="btn btn--sm btn--quiet" href="{{ url_draft }}?url={{ d.source_url | urlencode }}">Download draft (.md)</a>
+        <a class="btn btn--sm btn--quiet" href="/draft/docx?url={{ d.source_url | urlencode }}" download>Download draft (Word .docx)</a>
         <span class="small muted">needs human review before anything is sent</span>
       {% endif %}
     </div>

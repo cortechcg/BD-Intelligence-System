@@ -17,8 +17,7 @@
   <div class="row">
     {{ m.state_chip(d.ui_state, live=(active_job and active_job.status == "running")) }}
     {% if d.has_draft %}
-      <a class="btn btn--sm btn--quiet" href="{{ url_draft }}?url={{ d.source_url | urlencode }}">Download draft (.md)</a>
-      <a class="btn btn--sm btn--quiet" href="/draft/docx?url={{ d.source_url | urlencode }}">Download Word draft (.docx)</a>
+      <a class="btn btn--sm btn--quiet" href="/draft/docx?url={{ d.source_url | urlencode }}" download>Download draft (Word .docx)</a>
     {% endif %}
     {% if active_job %}
       <a class="btn btn--sm btn--quiet" href="{{ url_job }}/{{ active_job.id }}">Job {{ active_job.id[:8] }}: {{ active_job.status }}</a>
@@ -491,8 +490,7 @@
       <p class="decision__meta">{{ d.section_keys | length }} sections stored: {{ d.section_keys | join(", ") }}.</p>
     </div>
     <div class="decision__actions">
-      <a class="btn" href="{{ url_draft }}?url={{ d.source_url | urlencode }}">Download draft (.md)</a>
-      <a class="btn btn--quiet" href="/draft/docx?url={{ d.source_url | urlencode }}">Download Word draft (.docx)</a>
+      <a class="btn" href="/draft/docx?url={{ d.source_url | urlencode }}" download>Download draft (Word .docx)</a>
       {% if is_drive %}<a class="btn btn--quiet" href="{{ source_link }}" target="_blank" rel="noopener noreferrer">Open TOR in Drive ↗</a>{% endif %}
       <div class="decision__marks">
         <form method="post" action="{{ url_mark_reviewed or '/opportunity/reviewed' }}">
@@ -589,7 +587,7 @@
       <button class="btn" type="submit" {% if rp.hard_compliance_failures %}disabled{% endif %}>Approve this version as release-ready</button>
     </form>
     {% endif %}
-    {% if d.proposal_versions %}<details class="prior-versions"><summary>Preserved prior drafts · {{ d.proposal_versions | length }} version(s)</summary><ul>{% for version in d.proposal_versions %}<li>Version {{ version.number }}{% if version.created_at %} · {{ version.created_at[:10] }}{% endif %} · {{ version.reason }} <a href="/draft?url={{ d.source_url | urlencode }}&amp;version={{ version.number }}">Download Markdown</a> · <a href="/draft/docx?url={{ d.source_url | urlencode }}&amp;version={{ version.number }}">Download Word</a></li>{% endfor %}</ul></details>{% endif %}
+    {% if d.proposal_versions %}<details class="prior-versions"><summary>Preserved prior drafts · {{ d.proposal_versions | length }} version(s)</summary><ul>{% for version in d.proposal_versions %}<li>Version {{ version.number }}{% if version.created_at %} · {{ version.created_at[:10] }}{% endif %} · {{ version.reason }} <a href="/draft/docx?url={{ d.source_url | urlencode }}&amp;version={{ version.number }}" download>Download Word (.docx)</a></li>{% endfor %}</ul></details>{% endif %}
   </section>
 
   <details class="disclosure">
