@@ -65,6 +65,7 @@ def test_post_routes_are_limited_to_queueing_and_human_review_controls():
     )
     assert posts == [
         "/api/opportunity/outline",
+        "/auth/logout",  # ends the viewer's own session; CSRF-protected, no outward action
         "/consultants/new",
         "/library/upload",
         "/library/{document_id}/archive",

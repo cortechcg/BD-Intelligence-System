@@ -109,6 +109,47 @@ Storage keys use `safe_filename()` (basename only) in the downloader and `store_
 
 `log_agent_action` never raises. The pipeline does not call Airtable.
 
+## Dashboard hardening (CBA-14)
+
+- **Response headers.** Every response, including the 302/401 that the auth
+  middleware returns and `/healthz`, carries `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`
+  and the CSP. `Strict-Transport-Security: max-age=31536000` is added only when
+  the request arrived over https (`X-Forwarded-Proto: https` from Cloudflare /
+  HAProxy, or an https URL). It deliberately has no `includeSubDomains` or
+  `preload`. Set `DASHBOARD_HSTS_MAX_AGE` to change the lifetime.
+- **https redirect (opt-in).** `DASHBOARD_FORCE_HTTPS=true` answers 308 to
+  `https://` only when the proxy explicitly says `X-Forwarded-Proto: http`.
+  `/healthz` and calls with no forwarded header (origin-to-origin HAProxy
+  checks, container health checks) are never redirected. Off by default.
+- **Logout** is `POST /auth/logout` with the CSRF token (a `GET` returns 405),
+  so a third-party page cannot sign a user out with an image or link.
+- **CSRF key separation.** The CSRF HMAC key is
+  `HMAC-SHA256(DASHBOARD_SESSION_SECRET, "csrf-token-key")`, not the raw session
+  secret. Deploy effect: CSRF tokens in pages opened before the deploy stop
+  validating; the user sees "stale form: reload and retry" once. Sessions are
+  unaffected (same session secret and salt).
+- **Uploads.** Files are read in 1 MiB chunks (`dashboard/uploads.py`) and
+  refused as soon as they pass `MAX_DOCUMENT_BYTES` (25 MiB), instead of
+  `await upload.read()` loading the whole file. Upload routes also answer 413
+  from `Content-Length` before reading the body.
+
+### Non-root container
+
+The image runs as `bd` (UID/GID 10001), not root. Bind-mounted state
+directories keep the owner the host gave them, and files that earlier root
+containers created there are root-owned, so on each Oracle VM, **once, before
+starting the new image**:
+
+```
+sudo chown -R 10001:10001 /opt/cortech-bd/state
+```
+
+(`state/{data,failed_saves,logs,output,pending_proposals}`.) The compose file
+needs no change. Roll back by redeploying the previous image, which still runs
+as root and can use the chowned directories. Render has no bind mounts, so
+nothing is needed there.
+
 ## What we did not build
 
 No WAF, no DLP product, no OS-level Playwright/parser sandbox. `pip-audit`
