@@ -1,0 +1,7 @@
+# GPU instance only (CUDA 12.x). Not part of the app requirements.
+unsloth>=2026.1
+trl>=0.20
+datasets>=3.0
+transformers>=4.56
+accelerate
+peft

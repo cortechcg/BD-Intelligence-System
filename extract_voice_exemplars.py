@@ -1,5 +1,5 @@
 """
-Extracts real prose from the submitted proposals in data/proposals/ so new
+Extracts real prose from the submitted proposals in the canonical library so new
 drafts sound like Cortech's own winning submissions rather than like a
 generic consulting template.
 
@@ -7,7 +7,7 @@ extract_style_guide.py already captures the SKELETON of the corpus (which
 headings appear, in what order). That told the writer what to call a
 section but nothing about how Cortech actually writes one. This pulls the
 prose itself: real paragraphs, grouped by section, written to
-intelligence/style_guides/voice_exemplars.md, which proposal_writer.py
+the style_artifacts table (kind 'voice_exemplars'), which proposal_writer.py
 loads per section at draft time.
 
 Purely mechanical — no Claude calls, so it is cheap to re-run whenever the
@@ -34,7 +34,7 @@ from utils.proposal_corpus import (
     read_pdf_pages,
 )
 
-OUT_PATH = Path("intelligence/style_guides/voice_exemplars.md")
+ARTIFACT_KIND = "voice_exemplars"
 CORPUS_SUFFIXES = (".docx", ".pdf")
 
 # Checked in order — first match wins, so specific patterns precede the
@@ -245,14 +245,12 @@ def build(corpus: list[Path]) -> dict[str, list[tuple[str, str]]]:
     return by_section
 
 
-def write_file(by_section: dict[str, list[tuple[str, str]]], corpus_size: int) -> None:
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+def render_markdown(by_section: dict[str, list[tuple[str, str]]], corpus_size: int) -> str:
     lines = [
         "# Cortech house voice — real excerpts from submitted proposals",
         "",
-        f"*Extracted mechanically from {corpus_size} documents in data/proposals/ "
-        "by extract_voice_exemplars.py. Monetary figures have been stripped. "
-        "Re-run the script when the corpus changes.*",
+        f"*Extracted mechanically from {corpus_size} submitted documents in the BD.Cortech "
+        "library by extract_voice_exemplars.py. Monetary figures have been stripped.*",
         "",
     ]
     for key in sorted(by_section):
@@ -262,50 +260,43 @@ def write_file(by_section: dict[str, list[tuple[str, str]]], corpus_size: int) -
             lines.append("")
             lines.append(excerpt)
             lines.append("")
-    OUT_PATH.write_text("\n".join(lines))
-
-    total = sum(len(v) for v in by_section.values())
-    words = sum(len(x.split()) for v in by_section.values() for _, x in v)
-    logger.success(
-        f"Wrote {OUT_PATH} — {len(by_section)} sections, {total} excerpts, "
-        f"~{words:,} words"
-    )
+    return "\n".join(lines)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Extract Cortech house-voice exemplars from data/proposals/"
+        description="Extract Cortech house-voice exemplars from the canonical library"
     )
-    parser.add_argument(
-        "--docs",
-        type=int,
-        default=18,
-        help="How many of the most recent .docx/.pdf proposals to sample (default 18)",
-    )
+    parser.add_argument("--docs", type=int, default=18,
+                        help="How many of the most recent proposals to sample (default 18)")
+    parser.add_argument("--publish", action="store_true",
+                        help="Save as the active voice_exemplars artifact (default: dry run, print a summary)")
     args = parser.parse_args()
 
-    proposals_dir = Path("data/proposals")
-    if not proposals_dir.is_dir():
-        logger.error(f"Missing directory: {proposals_dir}")
-        return
+    from database import bd_db
+    from utils.document_source import materialize_corpus
 
-    # Most recent first — recent submissions reflect the current house voice,
-    # and are the ones the team is actually happy to be judged on. "Recent"
-    # means the document's real date, never mtime.
-    files = corpus_files(proposals_dir)
-    logger.info(f"Ranking {len(files)} corpus files by real date")
-    candidates = most_recent(files, args.docs)
-
-    if not candidates:
-        logger.error("No dated .docx/.pdf proposals found in data/proposals/")
-        return
-
-    logger.info(f"Harvesting prose from {len(candidates)} proposals")
-    by_section = build(candidates)
-    if not by_section:
-        logger.error("No usable excerpts found — check heading styles in the corpus")
-        return
-    write_file(by_section, len(candidates))
+    with bd_db.connect() as conn, materialize_corpus(limit=args.docs * 3, conn=conn) as corpus:
+        by_path = {c.path: c for c in corpus}
+        files = [c.path for c in corpus if c.path.suffix.lower() in CORPUS_SUFFIXES]
+        logger.info(f"Ranking {len(files)} library documents by real date")
+        candidates = most_recent(files, args.docs)
+        if not candidates:
+            logger.error("No dated .docx/.pdf submitted proposals in the library")
+            return
+        by_section = build(candidates)
+        if not by_section:
+            logger.error("No usable excerpts found — check heading styles in the corpus")
+            return
+        content = render_markdown(by_section, len(candidates))
+        sources = [by_path[p].document_id for p in candidates]
+        words = sum(len(x.split()) for v in by_section.values() for _, x in v)
+        logger.info(f"{len(by_section)} sections, ~{words:,} words from {len(sources)} documents")
+        if args.publish:
+            version = bd_db.publish_style_artifact(conn, ARTIFACT_KIND, content, sources, "extract_voice_exemplars.py")
+            logger.success(f"Published voice_exemplars v{version}")
+        else:
+            logger.info("Dry run: pass --publish to make this the active artifact")
 
 
 if __name__ == "__main__":

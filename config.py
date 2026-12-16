@@ -284,6 +284,28 @@ CLAUDE_PRICING_PER_MTOK = {
     },
 }
 
+# ── BD.CORTECH LOCAL MODEL (optional) ─────────────────────────────────────
+# A fine-tuned small model served on an OpenAI-compatible endpoint (Ollama or
+# llama.cpp llama-server) on the owner's laptop or an always-on box. Default
+# is "hosted": nothing changes until LLM_PROVIDER is set. The 1 GB Oracle VMs
+# must keep LLM_PROVIDER=hosted; they cannot run the model.
+#   hosted     - every stage uses Claude (current behaviour)
+#   bd_cortech - stages in BD_CORTECH_STAGES use the local model
+#   auto       - like bd_cortech, but only when the endpoint answers a health check
+LLM_PROVIDER = (os.getenv("LLM_PROVIDER") or "hosted").strip().lower()
+BD_CORTECH_BASE_URL = (os.getenv("BD_CORTECH_BASE_URL") or "http://127.0.0.1:11434/v1").rstrip("/")
+BD_CORTECH_MODEL = (os.getenv("BD_CORTECH_MODEL") or "bd.cortech").strip()
+# Stage prefixes as passed to utils.llm.complete(stage=...). Grading, ToR
+# reading and final review stay on the hosted model by design.
+BD_CORTECH_STAGES = tuple(
+    s.strip() for s in (os.getenv("BD_CORTECH_STAGES") or "proposal_section").split(",") if s.strip()
+)
+BD_CORTECH_TIMEOUT_SECONDS = float(os.getenv("BD_CORTECH_TIMEOUT_SECONDS", "1800"))
+BD_CORTECH_FALLBACK = (os.getenv("BD_CORTECH_FALLBACK") or "hosted").strip().lower()  # hosted | none
+# Local inference costs nothing per token; a zero price row keeps the spend
+# cap from treating the local model as "unknown price" and halting the run.
+CLAUDE_PRICING_PER_MTOK.setdefault(BD_CORTECH_MODEL, {"input": 0.0, "output": 0.0})
+
 # Fail loud at process start. Airtable is intentionally omitted — CRM writes
 # are fail-open. IMAP/Gmail are optional source/channel credentials.
 # OPENAI_API_KEY remains required for embeddings (text-embedding-3-small).

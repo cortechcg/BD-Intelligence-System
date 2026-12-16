@@ -2,12 +2,12 @@
 ╔══════════════════════════════════════════════════════════════════╗
 ║          CORTECH AIRTABLE AUTO-POPULATION SCRIPT                 ║
 ║                                                                  ║
-║  This script reads your CVs and past proposals from folders      ║
+║  Reads CVs and past proposals from the BD.Cortech library        ║
 ║  and writes consultants, rate cards, and proposal embeddings.   ║
 ║                                                                  ║
 ║  HOW TO USE:                                                     ║
-║  1. Put all CV files (PDF or DOCX) in:  ./data/cvs/             ║
-║  2. Put all proposal files in:          ./data/proposals/        ║
+║  1. Documents come from the canonical library (BD_DATABASE_URL)  ║
+║  2. They are fetched into a temp folder, deleted on exit         ║
 ║  3. Make sure your .env file has API keys                        ║
 ║  4. Run: python populate_airtable.py                             ║
 ║     One new proposal: python populate_airtable.py --file NAME   ║
@@ -73,9 +73,10 @@ logger.remove()
 logger.add("populate_airtable.log", rotation="10 MB", level="DEBUG")
 
 # ── CONSTANTS ─────────────────────────────────────────────────────────────────
-DATA_DIR       = Path("./data")
-CVS_DIR        = DATA_DIR / "cvs"
-PROPOSALS_DIR  = DATA_DIR / "proposals"
+# Filled by setup_folders() with temp folders fetched from the canonical library.
+# The repo holds no documents.
+CVS_DIR        = Path("/nonexistent/bd-cortech-cvs")
+PROPOSALS_DIR  = Path("/nonexistent/bd-cortech-proposals")
 PENDING_DIR    = Path("./pending_proposals")
 
 SUPPORTED_EXTS = {".pdf", ".docx", ".doc", ".txt"}
@@ -977,26 +978,31 @@ def show_proposal_preview(proposal_info: dict, file_name: str) -> None:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def setup_folders() -> None:
-    """Create required folders if they don't exist."""
-    CVS_DIR.mkdir(parents=True, exist_ok=True)
-    PROPOSALS_DIR.mkdir(parents=True, exist_ok=True)
+    """Fetch CVs and submitted proposals from the canonical library into temp folders."""
+    global CVS_DIR, PROPOSALS_DIR
+    import atexit
+    import shutil
+    import tempfile
 
-    # Create README files so user knows where to put files
-    cv_readme = CVS_DIR / "PUT_CV_FILES_HERE.txt"
-    if not cv_readme.exists():
-        cv_readme.write_text(
-            "Put all consultant CV files here.\n"
-            "Supported formats: PDF, DOCX, TXT\n"
-            "You can put them in subfolders too.\n"
-        )
+    from database import bd_db
+    from database.object_store import from_env, safe_filename, sha256_hex
 
-    prop_readme = PROPOSALS_DIR / "PUT_PROPOSAL_FILES_HERE.txt"
-    if not prop_readme.exists():
-        prop_readme.write_text(
-            "Put all past proposal files here.\n"
-            "Supported formats: PDF, DOCX, TXT\n"
-            "Include winning AND losing proposals.\n"
-        )
+    root = Path(tempfile.mkdtemp(prefix="bd-populate-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    CVS_DIR, PROPOSALS_DIR = root / "cvs", root / "proposals"
+    CVS_DIR.mkdir()
+    PROPOSALS_DIR.mkdir()
+    store = from_env()
+    with bd_db.connect() as conn:
+        for folder, types, lifecycles in ((CVS_DIR, ("cv",), ("reference",)),
+                                          (PROPOSALS_DIR, ("technical_proposal", "eoi"), ("submitted",))):
+            for row in bd_db.corpus_documents(conn, doc_types=types, lifecycles=lifecycles):
+                if not row.get("object_key"):
+                    continue
+                data = store.get(row["object_key"])
+                if sha256_hex(data) != row["content_hash"]:
+                    raise IOError(f"hash mismatch for document {row['id']}")
+                (folder / safe_filename(row["original_filename"])).write_bytes(data)
 
 
 def run_cv_population(
@@ -1103,15 +1109,8 @@ def _title_already_stored(title: str, existing_norm: list[str]) -> bool:
 
 
 def _git_tracked_proposal_names() -> set[str]:
-    try:
-        out = subprocess.check_output(
-            ["git", "ls-files", "data/proposals"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return set()
-    return {Path(line.strip()).name for line in out.splitlines() if line.strip()}
+    """The repo holds no documents any more, so nothing is 'tracked'. Kept for --new-only callers."""
+    return set()
 
 
 def run_proposal_population(

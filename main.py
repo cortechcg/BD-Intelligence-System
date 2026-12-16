@@ -985,16 +985,18 @@ def run_market_digest() -> None:
 
 
 def _run_extract_relationships() -> None:
-    """Scan data/proposals (and stored proposal chunks) for cited JV/consortium edges."""
-    from pathlib import Path
-
+    """Scan submitted proposals in the library (and stored proposal chunks) for cited JV/consortium edges."""
     from intelligence.relationships import (
+        extract_from_library,
         extract_from_proposal_embeddings,
-        extract_from_proposals_dir,
     )
 
     new_execution_id()
-    edges = extract_from_proposals_dir(Path("data/proposals"), persist=True)
+    try:
+        edges = extract_from_library(persist=True)
+    except Exception as exc:  # library not reachable: still scan stored chunks
+        logger.warning(f"Library scan skipped: {exc}")
+        edges = []
     extra = []
     try:
         from database.intelligence_facts import load_proposal_embedding_rows
@@ -1092,7 +1094,7 @@ _CLI_USAGE = (
     "  python main.py --run-deadline-check    Send deadline escalation digest\n"
     "  python main.py --run-winloss           Extract win/loss lessons\n"
     "  python main.py --run-market-digest     Send observed-data market digest\n"
-    "  python main.py --extract-relationships Extract cited JV/consortium edges from data/proposals/\n"
+    "  python main.py --extract-relationships Extract cited JV/consortium edges from library proposals\n"
     "  python main.py                         Continuous scheduler (legacy)\n"
 )
 

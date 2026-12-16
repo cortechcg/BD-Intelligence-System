@@ -1,5 +1,6 @@
 """
-Shared readers for the past-proposal corpus in data/proposals/.
+Shared readers for past-proposal files fetched from the canonical library
+(utils.document_source.materialize_corpus writes them to a temp directory).
 
 Both extract_style_guide.py and extract_voice_exemplars.py used to read
 only .docx files, so every PDF-only submission never reached a style guide
@@ -24,7 +25,7 @@ from loguru import logger
 from intelligence.tender_reader import _HEADING_RE
 from utils.dates import _MONTHS, parse_deadline
 
-# YYYYMMDD_ prefix used by most dated files in data/proposals/.
+# YYYYMMDD_ prefix used by most dated proposal filenames.
 _FILENAME_DATE_RE = re.compile(r"^(20\d{2})(\d{2})(\d{2})_")
 
 _MONTH_ALT = "|".join(sorted(_MONTHS, key=len, reverse=True))

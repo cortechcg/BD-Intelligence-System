@@ -1,3 +1,0 @@
-Past proposals are NOT tracked in git (README §Source documents).
-They live in the private Supabase Storage bucket `Cortech-documents/proposals/`.
-Populate this folder with:  python sync_source_documents.py pull

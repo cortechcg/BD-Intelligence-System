@@ -41,3 +41,13 @@ def _no_live_cv_library(request, monkeypatch):
     import intelligence.cv_recommendations as cv_recs
 
     monkeypatch.setattr(cv_recs, "load_cv_library", lambda force=False: ([], []))
+
+
+@pytest.fixture(autouse=True)
+def _no_live_style_artifacts(request, monkeypatch):
+    """Style guides and voice exemplars live in the database; offline tests never read it."""
+    if request.node.path.name.startswith("test_live_"):
+        return
+    import utils.style_store
+
+    monkeypatch.setattr(utils.style_store, "load_style_artifact", lambda kind: "")

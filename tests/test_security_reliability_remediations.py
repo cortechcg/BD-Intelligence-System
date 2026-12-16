@@ -613,6 +613,10 @@ def test_all_tender_derived_context_stays_out_of_proposal_system_messages(monkey
     monkeypatch.setattr(proposal_writer, "search_past_proposals", lambda *args, **kwargs: [])
     monkeypatch.setattr(proposal_writer, "load_ranked_past_proposals", lambda *args, **kwargs: [])
     monkeypatch.setattr(proposal_writer, "get_winning_proposals", lambda *args, **kwargs: [])
+    # Style guides now come from the style_artifacts table, not a committed file.
+    import utils.style_store
+    monkeypatch.setattr(utils.style_store, "load_style_artifact",
+                        lambda kind: "- Numbered headings" if kind.endswith("_style") else "")
     blocks = proposal_writer.build_system_blocks(analysis, tor_text="", extra_context=attack)
     trusted = "\n".join(
         block["text"] for block in blocks if block.get("type") == "text"

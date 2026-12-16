@@ -1,16 +1,15 @@
 """
-Reads every real past proposal/EOI in data/proposals/, extracts each
+Reads every submitted proposal/EOI in the canonical library, extracts each
 document's ACTUAL heading structure (not a content summary — the
 structural skeleton), classifies each as EOI or full-proposal, and asks
 the LLM to synthesize a written structure/style guide per type from the
 aggregated real examples.
 
 Run manually when the corpus changes:
-  python extract_style_guide.py           # extract + synthesize guides
+  python extract_style_guide.py --publish # extract + synthesize + save to style_artifacts
   python extract_style_guide.py --compare # diff corpus vs PROPOSAL_STRUCTURE
 """
 import argparse
-import os
 import re
 from pathlib import Path
 
@@ -177,7 +176,7 @@ def compare_structure(full_docs: list[dict]) -> None:
     )
 
 
-def collect_structures(proposals_dir: Path) -> tuple[list[dict], list[Path], list[Path]]:
+def collect_structures(proposals_dir: Path, files: list[Path] | None = None) -> tuple[list[dict], list[Path], list[Path]]:
     """
     Structures for every readable .docx and .pdf in the corpus.
 
@@ -186,7 +185,7 @@ def collect_structures(proposals_dir: Path) -> tuple[list[dict], list[Path], lis
     yields no heading-shaped lines, or pdfplumber cannot open it. One bad
     PDF never blocks the rest.
     """
-    all_files = sorted(f for f in proposals_dir.glob("*") if f.is_file())
+    all_files = sorted(files if files is not None else (f for f in proposals_dir.glob("*") if f.is_file()))
 
     skipped_temp: list[Path] = []
     skipped_pdfs: list[Path] = []
@@ -217,8 +216,9 @@ def collect_structures(proposals_dir: Path) -> tuple[list[dict], list[Path], lis
     return structures, skipped_pdfs, skipped_temp
 
 
-def synthesize_guides(eoi_docs: list[dict], full_docs: list[dict]) -> None:
-    os.makedirs("intelligence/style_guides", exist_ok=True)
+def synthesize_guides(eoi_docs: list[dict], full_docs: list[dict], publish=None) -> dict[str, str]:
+    """Return {kind: guide}. publish(kind, guide) saves it (None = dry run)."""
+    guides: dict[str, str] = {}
 
     for label, docs in [("full_proposal", full_docs), ("eoi", eoi_docs)]:
         if not docs:
@@ -254,45 +254,47 @@ Write as clear guidance for someone drafting a new {label.replace('_', ' ')} for
         )
         guide = get_text(response)
 
-        out_path = f"intelligence/style_guides/{label}_style.md"
-        with open(out_path, "w") as f:
-            f.write(guide)
-        logger.success(f"Wrote {out_path} from {len(docs)} real documents")
+        guides[f"{label}_style"] = guide
+        if publish:
+            publish(f"{label}_style", guide)
+            logger.success(f"Published {label}_style from {len(docs)} real documents")
+        else:
+            logger.info(f"Dry run: {label}_style synthesized ({len(guide.split())} words); pass --publish to save")
+    return guides
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Extract Cortech proposal style guides from data/proposals/")
-    parser.add_argument(
-        "--compare",
-        action="store_true",
-        help="Compare full-proposal corpus headings against PROPOSAL_STRUCTURE (no LLM calls)",
-    )
+    parser = argparse.ArgumentParser(description="Extract Cortech proposal style guides from the canonical library")
+    parser.add_argument("--compare", action="store_true",
+                        help="Compare full-proposal corpus headings against PROPOSAL_STRUCTURE (no LLM calls)")
+    parser.add_argument("--publish", action="store_true", help="Save the guides as active style_artifacts")
     args = parser.parse_args()
 
-    proposals_dir = Path("data/proposals")
-    if not proposals_dir.is_dir():
-        logger.error(f"Missing directory: {proposals_dir}")
-        return
+    from database import bd_db
+    from utils.document_source import materialize_corpus
 
-    structures, skipped_pdfs, _ = collect_structures(proposals_dir)
-    eoi_docs = [s for s in structures if classify(s) == "eoi"]
-    full_docs = [s for s in structures if classify(s) == "full_proposal"]
+    with bd_db.connect() as conn, materialize_corpus(conn=conn) as corpus:
+        structures, skipped_pdfs, _ = collect_structures(Path("."), files=[c.path for c in corpus])
+        sources = [c.document_id for c in corpus]
+        eoi_docs = [s for s in structures if classify(s) == "eoi"]
+        full_docs = [s for s in structures if classify(s) == "full_proposal"]
 
-    def _by_source(docs: list[dict]) -> str:
-        pdf = sum(1 for d in docs if d.get("source") == "pdf")
-        return f"{len(docs)} ({len(docs) - pdf} docx / {pdf} pdf)"
+        def _by_source(docs: list[dict]) -> str:
+            pdf = sum(1 for d in docs if d.get("source") == "pdf")
+            return f"{len(docs)} ({len(docs) - pdf} docx / {pdf} pdf)"
 
-    logger.info(
-        f"Classified: EOI {_by_source(eoi_docs)}, full proposal {_by_source(full_docs)}, "
-        f"{len(skipped_pdfs)} PDF skipped (unreadable / no text layer)"
-    )
-
-    if args.compare:
+        logger.info(
+            f"Classified: EOI {_by_source(eoi_docs)}, full proposal {_by_source(full_docs)}, "
+            f"{len(skipped_pdfs)} PDF skipped (unreadable / no text layer)"
+        )
         compare_structure(full_docs)
-        return
+        if args.compare:
+            return
 
-    compare_structure(full_docs)
-    synthesize_guides(eoi_docs, full_docs)
+        def publish(kind: str, guide: str) -> None:
+            bd_db.publish_style_artifact(conn, kind, guide, sources, "extract_style_guide.py")
+
+        synthesize_guides(eoi_docs, full_docs, publish=publish if args.publish else None)
 
 
 if __name__ == "__main__":

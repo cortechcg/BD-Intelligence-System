@@ -410,15 +410,11 @@ def consultant_embed_records(supabase) -> list[dict]:
     return records
 
 
-def proposal_files() -> list[Path]:
-    folder = Path("data/proposals")
-    if not folder.is_dir():
-        return []
-    return sorted(
-        path for path in folder.iterdir()
-        if path.is_file() and path.suffix.lower() in {".pdf", ".docx", ".txt", ".md"}
-        and "PUT_PROPOSAL" not in path.name.upper()
-    )
+def library_proposals() -> list[dict]:
+    """Submitted technical proposals with extracted text, from the canonical library."""
+    from utils.document_source import canonical_proposal_texts
+
+    return canonical_proposal_texts()
 
 
 # ── EMBEDDING ─────────────────────────────────────────────────────────────────
@@ -680,58 +676,41 @@ def read_docx_text(path: Path) -> str:
     return "\n".join(sections)
 
 
-def embed_proposal_from_file(
-    supabase,
-    path: Path,
-    *,
-    won: bool,
-    title: str,
-    client: str,
-    year: int,
-) -> str:
-    """Embed a local past-proposal file. Does not call Airtable."""
-    suffix = path.suffix.lower()
-    if suffix == ".docx":
-        proposal_text = read_docx_text(path)
-    elif suffix == ".pdf":
-        import pdfplumber
+def _year_of(doc: dict) -> int:
+    value = doc.get("submission_date") or doc.get("document_date")
+    if hasattr(value, "year"):
+        return value.year
+    if isinstance(value, str) and value[:4].isdigit():
+        return int(value[:4])
+    return datetime.now().year
 
-        with pdfplumber.open(path) as pdf:
-            proposal_text = "\n\n".join(
-                (page.extract_text() or "") for page in pdf.pages
-            )
-    else:
-        proposal_text = path.read_text(encoding="utf-8", errors="ignore")
 
-    if len(proposal_text) < MIN_PROPOSAL_TEXT_CHARS:
-        logger.warning(f"No usable proposal text in {path.name}. Skipping.")
-        return "skipped"
-
+def embed_library_proposal(supabase, doc: dict, *, force: bool = False, won: bool | None = None,
+                           title: str = "", client: str = "") -> str:
+    """Embed one canonical cortech_documents proposal into proposal_embeddings."""
     from intelligence.library_ingest import embed_proposal_text
 
-    lookup = f"local:{path.name}"
-    title = title or path.stem
+    proposal_text = doc.get("extracted_text") or ""
+    name = doc.get("original_filename") or str(doc.get("id"))
+    if len(proposal_text) < MIN_PROPOSAL_TEXT_CHARS:
+        logger.warning(f"No usable proposal text in {name}. Skipping.")
+        return "skipped"
+    lookup = f"library:{doc['id']}"
+    if not force and existing_embedding_row_id(supabase, "proposal_embeddings", "airtable_proposal_id", lookup):
+        return "skipped"
+    won = (doc.get("outcome") == "won") if won is None else won
+    title = title or doc.get("title") or name
     metadata = {
-        "client": client,
-        "year": year,
+        "client": client or doc.get("client") or "",
+        "year": _year_of(doc),
         "won": won,
-        "source_file": path.name,
+        "document_id": str(doc["id"]),
+        "source_file": name,
     }
-    embedding_id = embed_proposal_text(
-        supabase,
-        lookup=lookup,
-        title=title,
-        text=proposal_text,
-        won=won,
-        metadata=metadata,
-    )
+    embedding_id = embed_proposal_text(supabase, lookup=lookup, title=title, text=proposal_text, won=won, metadata=metadata)
     if embedding_id == "skipped":
         return "skipped"
     logger.success(f"Proposal embedding stored: {title} ({embedding_id})")
-    console.print(
-        f"  [green]stored[/green] {title} "
-        f"({table_count(supabase, 'proposal_embeddings')} proposal_embeddings rows)"
-    )
     return "embedded"
 
 
@@ -743,7 +722,7 @@ def main():
     parser.add_argument(
         "--file",
         metavar="NAME",
-        help="Embed one file from data/proposals/.",
+        help="Embed one submitted proposal from the library (filename or title match).",
     )
     parser.add_argument(
         "--won",
@@ -769,7 +748,7 @@ def main():
     parser.add_argument(
         "--proposals-only",
         action="store_true",
-        help="Skip CVs; embed past proposals from data/proposals/ only.",
+        help="Skip CVs; embed submitted proposals from the library only.",
     )
     parser.add_argument(
         "--force",
@@ -797,28 +776,18 @@ def main():
         sys.exit(1)
 
     if args.file:
-        proposals_dir = Path("data/proposals")
         wanted = args.file.lower()
-        matches = [
-            p for p in proposals_dir.iterdir()
-            if p.is_file() and (
-                p.name.lower() == wanted or wanted in p.name.lower()
-            )
-        ]
+        matches = [d for d in library_proposals()
+                   if wanted in (d.get("original_filename") or "").lower() or wanted in (d.get("title") or "").lower()]
         if not matches:
-            console.print(f"[red]No file matching '{args.file}' in {proposals_dir}[/red]")
+            console.print(f"[red]No submitted proposal matching '{args.file}' in the library[/red]")
             sys.exit(1)
-        path = matches[0]
-        console.print(f"  Embedding from disk: [cyan]{path.name}[/cyan]")
+        doc = matches[0]
+        console.print(f"  Embedding from the library: [cyan]{doc['original_filename']}[/cyan]")
         try:
-            status = embed_proposal_from_file(
-                get_supabase(),
-                path,
-                won=args.won,
-                title=args.title,
-                client=args.client,
-                year=args.year or datetime.now().year,
-            )
+            status = embed_library_proposal(get_supabase(), doc, force=True,
+                                            won=True if args.won else None,
+                                            title=args.title, client=args.client)
         except Exception as e:
             console.print(f"[red]Embedding failed: {e}[/red]")
             sys.exit(1)
@@ -859,38 +828,15 @@ def main():
             if status == "embedded":
                 time.sleep(0.3)
 
-    console.print("\n[bold]Loading past proposals from data/proposals/...[/bold]")
-    proposals = proposal_files()
-    console.print(f"Found [green]{len(proposals)}[/green] proposal file(s)\n")
+    console.print("\n[bold]Loading submitted proposals from the canonical library...[/bold]")
+    proposals = library_proposals()
+    console.print(f"Found [green]{len(proposals)}[/green] proposal(s)\n")
 
-    for path in track(proposals, description="Embedding proposals..."):
-        lookup = f"local:{path.name}"
-        if not args.force:
-            try:
-                existing_id = existing_embedding_row_id(
-                    supabase,
-                    "proposal_embeddings",
-                    "airtable_proposal_id",
-                    lookup,
-                )
-            except Exception as e:
-                console.print(f"[red]Lookup failed for {path.name}: {e}[/red]")
-                prop_counts["failed"] += 1
-                continue
-            if existing_id:
-                prop_counts["skipped"] += 1
-                continue
+    for doc in track(proposals, description="Embedding proposals..."):
         try:
-            status = embed_proposal_from_file(
-                supabase,
-                path,
-                won=False,
-                title=path.stem,
-                client="",
-                year=datetime.now().year,
-            )
+            status = embed_library_proposal(supabase, doc, force=args.force)
         except Exception as e:
-            console.print(f"[red]Embedding failed for {path.name}: {e}[/red]")
+            console.print(f"[red]Embedding failed for {doc.get('original_filename')}: {e}[/red]")
             status = "failed"
         prop_counts[status] = prop_counts.get(status, 0) + 1
         if status == "embedded":

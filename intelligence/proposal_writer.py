@@ -756,21 +756,19 @@ def _team_digest(matched_team_result: dict | None) -> str:
     )
 
 
-_STYLE_GUIDE_DIR = Path(__file__).resolve().parent / "style_guides"
+# Style guides and voice exemplars live in the style_artifacts table (utils.style_store).
 
 
 def _load_style_guide(submission_type: str) -> str:
     label = "eoi" if submission_type == "EOI" else "full_proposal"
-    path = _STYLE_GUIDE_DIR / f"{label}_style.md"
-    try:
-        content = path.read_text().strip()
-    except FileNotFoundError:
-        logger.warning(
-            f"No style guide at {path} — run extract_style_guide.py first. "
-            "Proceeding without it."
-        )
-        return ""
+    from utils.style_store import load_style_artifact
+
+    content = load_style_artifact(f"{label}_style").strip()
     if not content:
+        logger.warning(
+            f"No active {label}_style artifact in the library — run "
+            "extract_style_guide.py --publish. Proceeding without it."
+        )
         return ""
     return f"CORTECH HOUSE STYLE ({label.replace('_', ' ').upper()}):\n{content}"
 
@@ -778,7 +776,7 @@ def _load_style_guide(submission_type: str) -> str:
 _EXEMPLAR_MARKER_RE = re.compile(r"<!--\s*section:\s*([a-z_]+)\s*-->")
 _EXEMPLARS_CACHE: dict[str, str] | None = None
 
-# Generator section key → exemplar key in voice_exemplars.md. Several
+# Generator section key → exemplar key in the voice_exemplars artifact. Several
 # generators write two structural sections at once, so they map onto the
 # closest single corpus section.
 _EXEMPLAR_KEY_FOR = {
@@ -814,7 +812,7 @@ _EXEMPLAR_KEY_FOR = {
 
 def _load_exemplars() -> dict[str, str]:
     """
-    Parse intelligence/style_guides/voice_exemplars.md into
+    Parse the active voice_exemplars artifact (style_artifacts table) into
     {section_key: real prose from Cortech's submitted proposals}.
 
     Produced by extract_voice_exemplars.py. Cached per process — the file
@@ -824,14 +822,14 @@ def _load_exemplars() -> dict[str, str]:
     if _EXEMPLARS_CACHE is not None:
         return _EXEMPLARS_CACHE
 
-    path = _STYLE_GUIDE_DIR / "voice_exemplars.md"
-    try:
-        content = path.read_text()
-    except FileNotFoundError:
+    from utils.style_store import load_style_artifact
+
+    content = load_style_artifact("voice_exemplars")
+    if not content:
         logger.warning(
-            f"No house-voice exemplars at {path} — run "
-            "`python extract_voice_exemplars.py` so drafts are grounded in "
-            "the real proposals in data/proposals/. Proceeding without them."
+            "No active voice_exemplars artifact in the library — run "
+            "'python extract_voice_exemplars.py --publish' so drafts are grounded in "
+            "Cortech's submitted proposals. Proceeding without them."
         )
         _EXEMPLARS_CACHE = {}
         return _EXEMPLARS_CACHE
