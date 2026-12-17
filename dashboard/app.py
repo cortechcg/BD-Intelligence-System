@@ -12,6 +12,8 @@ stop. It cannot send email, submit a proposal, or advance anything past
 """
 from __future__ import annotations
 
+from database import library_store
+
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import os
@@ -1495,18 +1497,18 @@ def api_library(request: Request, session: dict = Depends(require_session)):
 @app.get("/api/library/{document_id}")
 def api_library_one(document_id: str, session: dict = Depends(require_session)):
     supabase = _library_client()
-    found = supabase.table("library_documents").select("*").eq("id", document_id).limit(1).execute()
+    found = library_store.table(supabase, "library_documents").select("*").eq("id", document_id).limit(1).execute()
     rows = found.data or []
     if not rows:
         raise HTTPException(status_code=404, detail="no such document")
-    events = supabase.table("library_events").select("*").eq("document_id", document_id).execute()
+    events = library_store.table(supabase, "library_events").select("*").eq("document_id", document_id).execute()
     return {"document": rows[0], "events": events.data or []}
 
 
 @app.get("/api/consultants")
 def api_consultants(q: str = "", session: dict = Depends(require_session)):
     supabase = _library_client()
-    found = supabase.table("consultants").select(
+    found = library_store.table(supabase, "consultants").select(
         "id,full_name,role_title,based_in,email"
     ).limit(50).execute()
     rows = found.data or []
@@ -1631,7 +1633,7 @@ async def library_update(document_id: str, request: Request, session: dict = Dep
     form = await request.form()
     _check_csrf(session, str(form.get("csrf_token") or ""))
     supabase = _library_client()
-    found = supabase.table("library_documents").select("*").eq("id", document_id).limit(1).execute()
+    found = library_store.table(supabase, "library_documents").select("*").eq("id", document_id).limit(1).execute()
     rows = found.data or []
     if not rows:
         return _flash("/library", "That document is not in the library.", "stop")
@@ -1647,12 +1649,12 @@ async def library_update(document_id: str, request: Request, session: dict = Dep
         "outcome": outcome,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    supabase.table("library_documents").update(patch).eq("id", document_id).execute()
+    library_store.table(supabase, "library_documents").update(patch).eq("id", document_id).execute()
     if outcome != str(current.get("outcome") or "") and current.get("kind") == "proposal":
         from dashboard import library as library_mod
 
         triggers.enqueue(library_mod.library_source(document_id), triggers.LIBRARY_INGEST, session.get("email") or "")
-        supabase.table("library_documents").update({"status": "queued"}).eq("id", document_id).execute()
+        library_store.table(supabase, "library_documents").update({"status": "queued"}).eq("id", document_id).execute()
     return _flash("/library", "Document details saved.")
 
 
@@ -1669,7 +1671,7 @@ async def library_reprocess(document_id: str, request: Request, session: dict = 
     )
     if not queued:
         return _flash("/library", "This document is already queued.", "stop")
-    _library_client().table("library_documents").update({"status": "queued"}).eq("id", document_id).execute()
+    library_store.table(_library_client(), "library_documents").update({"status": "queued"}).eq("id", document_id).execute()
     return _flash("/library", "Reprocessing this document.")
 
 
@@ -1734,11 +1736,11 @@ def library_file(document_id: str, session: dict = Depends(require_session)):
     from dashboard.library import BUCKET
 
     supabase = _library_client()
-    found = supabase.table("library_documents").select("storage_path").eq("id", document_id).limit(1).execute()
+    found = library_store.table(supabase, "library_documents").select("storage_path").eq("id", document_id).limit(1).execute()
     rows = found.data or []
     if not rows:
         raise HTTPException(status_code=404, detail="no such document")
-    signed = supabase.storage.from_(BUCKET).create_signed_url(rows[0]["storage_path"], 60)
+    signed = library_store.storage_signed_url(supabase, BUCKET, rows[0]["storage_path"], 60)
     url = ""
     if isinstance(signed, dict):
         url = signed.get("signedURL") or signed.get("signed_url") or ""

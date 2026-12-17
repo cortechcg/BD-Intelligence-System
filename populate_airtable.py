@@ -1,3 +1,4 @@
+from database import library_store
 """
 ╔══════════════════════════════════════════════════════════════════╗
 ║          CORTECH AIRTABLE AUTO-POPULATION SCRIPT                 ║
@@ -915,8 +916,7 @@ def check_for_duplicates(tables: dict, name: str, table_key: str, field: str) ->
         from database.supabase_client import get_supabase
 
         found = (
-            get_supabase()
-            .table("consultants")
+            library_store.table(get_supabase(), "consultants")
             .select("id")
             .eq("name_key", consultant_name_key(key))
             .limit(1)
@@ -1172,8 +1172,7 @@ def run_proposal_population(
             start = 0
             while True:
                 page = (
-                    get_supabase()
-                    .table("proposal_embeddings")
+                    library_store.table(get_supabase(), "proposal_embeddings")
                     .select("project_title")
                     .range(start, start + 999)
                     .execute()

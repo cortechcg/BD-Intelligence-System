@@ -6,6 +6,8 @@ opens a connection to api.airtable.com.
 """
 from __future__ import annotations
 
+from database import library_store
+
 import json
 import re
 import uuid
@@ -199,8 +201,7 @@ def get_cv_documents() -> list[dict]:
     """Ready, non-archived CV files in the library (id, consultant_id, filename)."""
     try:
         res = (
-            _sb()
-            .table("library_documents")
+            library_store.table(_sb(), "library_documents")
             .select("id,consultant_id,original_filename,title,status")
             .eq("kind", "cv")
             .eq("status", "ready")
@@ -405,8 +406,7 @@ def upsert_consultant(fields: dict) -> str | None:
             payload["cv_last_updated"] = updated
 
         existing = (
-            _sb()
-            .table("consultants")
+            library_store.table(_sb(), "consultants")
             .select("id,legacy_ids")
             .eq("name_key", key)
             .limit(1)
@@ -421,14 +421,14 @@ def upsert_consultant(fields: dict) -> str | None:
             if str(row["id"]) not in legacy:
                 legacy.append(str(row["id"]))
             payload["legacy_ids"] = legacy
-            _sb().table("consultants").update(payload).eq("id", row["id"]).execute()
+            library_store.table(_sb(), "consultants").update(payload).eq("id", row["id"]).execute()
             return str(row["id"])
 
         consultant_id = str(uuid.uuid4())
         payload["id"] = consultant_id
         payload["name_key"] = key
         payload["legacy_ids"] = [consultant_id]
-        _sb().table("consultants").insert(payload).execute()
+        library_store.table(_sb(), "consultants").insert(payload).execute()
         return consultant_id
     except Exception as e:
         logger.warning(f"upsert_consultant skipped: {e}")

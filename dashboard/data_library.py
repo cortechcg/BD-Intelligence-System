@@ -6,6 +6,8 @@ metadata and a bounded text extract are persisted.
 """
 from __future__ import annotations
 
+from database import library_store
+
 import base64
 import csv
 from dataclasses import dataclass
@@ -88,11 +90,14 @@ def restricted_allowlist() -> set[str]:
 
 
 def is_restricted_path(path: str) -> bool:
-    parts = [part.strip().lower() for part in str(path or "").replace("\\", "/").split("/")]
-    for index, part in enumerate(parts[:-1]):
-        if part == "00 corporate" and re.match(r"^04(?:\b|\s|[-_.])", parts[index + 1]):
-            return True
-    return False
+    """Data-driven rules shared with the BD.Cortech library (intelligence/restriction_rules.py).
+
+    The old check only knew the folder name "00 Corporate/04 ...", so it missed
+    "00 Company Corporate Documents/04 Audited Accounts and Banking" (9 files).
+    """
+    from intelligence.restriction_rules import is_restricted
+
+    return is_restricted(path)
 
 
 def is_third_party(filename: str, path: str = "") -> bool:
@@ -693,11 +698,11 @@ class SupabaseDataStore:
         self.client = supabase_client
 
     def upsert(self, row: dict) -> None:
-        self.client.table("data_library_documents").upsert(row, on_conflict="drive_file_id").execute()
+        library_store.table(self.client, "data_library_documents").upsert(row, on_conflict="drive_file_id").execute()
 
     def get(self, file_id: str) -> dict | None:
         result = (
-            self.client.table("data_library_documents")
+            library_store.table(self.client, "data_library_documents")
             .select("drive_file_id,title,filename,mime_type,file_extension,restricted,third_party")
             .eq("drive_file_id", file_id)
             .limit(1)
@@ -712,7 +717,7 @@ class SupabaseDataStore:
         for start in range(0, len(file_ids), 100):
             batch = file_ids[start : start + 100]
             result = (
-                self.client.table("data_library_documents")
+                library_store.table(self.client, "data_library_documents")
                 .select("drive_file_id")
                 .in_("drive_file_id", batch)
                 .execute()
@@ -725,11 +730,11 @@ class SupabaseDataStore:
         return existing
 
     def search(self, **params) -> list[dict]:
-        result = self.client.rpc("data_library_search", params).execute()
+        result = library_store.rpc(self.client, "data_library_search", params).execute()
         return result.data or []
 
     def filters(self, include_restricted: bool) -> dict:
-        result = self.client.rpc(
+        result = library_store.rpc(self.client,
             "data_library_filter_options", {"p_include_restricted": include_restricted}
         ).execute()
         rows = result.data or []

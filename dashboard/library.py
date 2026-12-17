@@ -5,6 +5,8 @@ extract or embed. `run_library_ingest` runs on the worker only.
 """
 from __future__ import annotations
 
+from database import library_store
+
 import re
 import unicodedata
 from datetime import date
@@ -202,7 +204,7 @@ def _rows(response) -> list[dict]:
 def find_consultant_by_name_key(supabase, key: str) -> dict | None:
     if not key:
         return None
-    found = supabase.table("consultants").select("*").eq("name_key", key).limit(1).execute()
+    found = library_store.table(supabase, "consultants").select("*").eq("name_key", key).limit(1).execute()
     rows = _rows(found)
     return rows[0] if rows else None
 
@@ -222,7 +224,7 @@ def check_consultant_id(supabase, consultant_id: str) -> tuple[str | None, str |
             f"'{value[:60]}' is not on the team list. Pick the consultant from the "
             "suggestions, or choose New team member"
         )
-    found = supabase.table("consultants").select("id").eq("id", value).limit(1).execute()
+    found = library_store.table(supabase, "consultants").select("id").eq("id", value).limit(1).execute()
     if not _rows(found):
         return None, "That consultant is not in the team list any more. Pick another, or choose New team member"
     return value, None
@@ -232,7 +234,7 @@ def find_consultant_by_email(supabase, email: str) -> dict | None:
     addr = (email or "").strip().lower()
     if not addr:
         return None
-    found = supabase.table("consultants").select("*").eq("email", addr).limit(1).execute()
+    found = library_store.table(supabase, "consultants").select("*").eq("email", addr).limit(1).execute()
     rows = _rows(found)
     return rows[0] if rows else None
 
@@ -241,7 +243,7 @@ def near_consultant_names(supabase, full_name: str, limit: int = 3) -> list[str]
     key = name_key(full_name)
     if len(key) < 3:
         return []
-    found = supabase.table("consultants").select("full_name,name_key").limit(200).execute()
+    found = library_store.table(supabase, "consultants").select("full_name,name_key").limit(200).execute()
     hits = []
     for row in _rows(found):
         other = str(row.get("name_key") or "")
@@ -261,7 +263,7 @@ def create_consultant(supabase, fields: dict, created_by_email: str, *, confirm:
     for banned in _NEVER:
         if banned in payload:
             raise RuntimeError(banned)
-    inserted = supabase.table("consultants").insert(payload).execute()
+    inserted = library_store.table(supabase, "consultants").insert(payload).execute()
     rows = _rows(inserted)
     if not rows:
         raise RuntimeError("consultant was not stored")
@@ -288,7 +290,7 @@ def resolve_me(supabase, session: dict) -> dict:
 
 def _event(supabase, document_id: str | None, email: str, action: str, detail: dict) -> None:
     try:
-        supabase.table("library_events").insert(
+        library_store.table(supabase, "library_events").insert(
             {
                 "document_id": document_id,
                 "actor_email": email,
@@ -311,7 +313,7 @@ def _log(action: str, ref: str) -> None:
 
 def find_live_duplicate(supabase, kind: str, digest: str) -> dict | None:
     found = (
-        supabase.table("library_documents")
+        library_store.table(supabase, "library_documents")
         .select("id,title,status")
         .eq("kind", kind)
         .eq("content_hash", digest)
@@ -343,6 +345,10 @@ def store_upload(
     email, uploader_name = actor(session)
     if not email:
         return {"ok": False, "reason": "Sign in required"}
+    from dashboard import canonical_upload
+    if canonical_upload.enabled():
+        return _store_upload_canonical(session, kind=kind, filename=filename, data=data, meta=meta,
+                                       consultant_id=consultant_id)
     if kind not in ("proposal", "cv"):
         return {"ok": False, "reason": "Choose a past proposal or a CV"}
     if kind == "cv" and not consultant_id:
@@ -397,7 +403,7 @@ def store_upload(
         "status": "queued",
     }
     try:
-        supabase.storage.from_(BUCKET).upload(
+        library_store.storage_upload(supabase, BUCKET, 
             storage_path,
             data,
             {"content-type": row["mime_type"], "upsert": "false"},
@@ -406,7 +412,7 @@ def store_upload(
         detail = str(getattr(exc, "message", "") or exc)[:160]
         return {"ok": False, "filename": filename, "reason": f"The file was not stored ({type(exc).__name__}: {detail})"}
     try:
-        supabase.table("library_documents").insert(row).execute()
+        library_store.table(supabase, "library_documents").insert(row).execute()
     except Exception as exc:
         text = str(exc).lower()
         if "23505" in text or "duplicate" in text:
@@ -440,6 +446,32 @@ def store_upload(
     return {"ok": True, "filename": filename, "document_id": doc_id, "status": "queued"}
 
 
+def _store_upload_canonical(session: dict, *, kind: str, filename: str, data: bytes, meta: dict,
+                           consultant_id: str | None) -> dict:
+    """Canonical flow: object store, then a staged review-queue row (dashboard/canonical_upload.py)."""
+    from dashboard import canonical_upload
+    from database import bd_db
+    from database.object_store import from_env
+
+    email, _ = actor(session)
+    if kind not in ("proposal", "cv"):
+        return {"ok": False, "reason": "Choose a past proposal or a CV"}
+    if kind == "cv" and not consultant_id:
+        return {"ok": False, "reason": "Choose whose CV this is"}
+    checked = validate_file(filename, data)
+    if not checked.get("ok"):
+        return {"ok": False, "filename": filename, "reason": checked.get("reason")}
+    if not settings.TRIGGERS_ENABLED:
+        return {"ok": False, "filename": filename, "reason": "Read-only: new runs are paused"}
+    try:
+        with bd_db.connect(env=canonical_upload.DB_URL_ENV) as conn:
+            return canonical_upload.stage_dashboard_upload(
+                conn, from_env(), actor=email, kind=kind, filename=safe_filename(filename), data=data,
+                mime_type=_mime(checked["detected"]), meta=meta, consultant_id=consultant_id)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "filename": filename, "reason": f"The file was not staged ({type(exc).__name__})"}
+
+
 def _new_id() -> str:
     import uuid
 
@@ -457,7 +489,7 @@ def _set_status(supabase, document_id: str, status: str, message: str = "", *, e
         payload["error_message"] = message[:500]
     if extra:
         payload.update(extra)
-    supabase.table("library_documents").update(payload).eq("id", document_id).execute()
+    library_store.table(supabase, "library_documents").update(payload).eq("id", document_id).execute()
 
 
 def _now() -> str:
@@ -477,7 +509,7 @@ def list_documents(
     limit: int = 200,
 ) -> list[dict]:
     filters = filters or {}
-    query = supabase.table("library_documents").select("*").is_("archived_at", "null")
+    query = library_store.table(supabase, "library_documents").select("*").is_("archived_at", "null")
     if tab == "cvs":
         query = query.eq("kind", "cv")
     elif tab == "proposals":
@@ -536,7 +568,7 @@ def counts(rows: list[dict]) -> dict:
 def census_rows(supabase) -> list[dict]:
     """Slim rows for the KPI strip. Does not load file text or tab filters."""
     found = (
-        supabase.table("library_documents")
+        library_store.table(supabase, "library_documents")
         .select("kind,status,consultant_id")
         .is_("archived_at", "null")
         .limit(CENSUS_LIMIT)
@@ -562,7 +594,7 @@ def run_library_ingest(job: dict) -> dict:
     if not document_id:
         return _fail(ErrorType.VALIDATION_ERROR, "This job is not a library document")
     supabase = get_supabase()
-    found = supabase.table("library_documents").select("*").eq("id", document_id).limit(1).execute()
+    found = library_store.table(supabase, "library_documents").select("*").eq("id", document_id).limit(1).execute()
     rows = _rows(found)
     if not rows:
         return _fail(ErrorType.VALIDATION_ERROR, "The library document is not in the table")
@@ -581,7 +613,7 @@ def run_library_ingest(job: dict) -> dict:
 
     start_run_spend_cap()
     try:
-        blob = supabase.storage.from_(BUCKET).download(doc["storage_path"])
+        blob = library_store.storage_download(supabase, BUCKET, doc["storage_path"])
         data = blob if isinstance(blob, (bytes, bytearray)) else bytes(blob or b"")
         _set_status(supabase, document_id, "extracting")
         text, meta = extract_text(doc.get("kind") or "", doc.get("original_filename") or "", data)
@@ -595,7 +627,7 @@ def run_library_ingest(job: dict) -> dict:
         )
         if doc.get("kind") == "cv":
             consultant_rows = _rows(
-                supabase.table("consultants").select("*").eq("id", doc.get("consultant_id")).limit(1).execute()
+                library_store.table(supabase, "consultants").select("*").eq("id", doc.get("consultant_id")).limit(1).execute()
             )
             if not consultant_rows:
                 _set_status(supabase, document_id, "failed", "The consultant record is missing")
@@ -669,7 +701,7 @@ def _fail(kind: str, message: str) -> dict:
 
 
 def archive_document(supabase, session: dict, document_id: str) -> tuple[bool, str]:
-    found = supabase.table("library_documents").select("*").eq("id", document_id).limit(1).execute()
+    found = library_store.table(supabase, "library_documents").select("*").eq("id", document_id).limit(1).execute()
     rows = _rows(found)
     if not rows:
         return False, "That document is not in the library"
@@ -679,10 +711,10 @@ def archive_document(supabase, session: dict, document_id: str) -> tuple[bool, s
     email, _name = actor(session)
     ref = str(row.get("embedding_ref") or "")
     if ref and row.get("kind") == "proposal":
-        supabase.table("proposal_embeddings").delete().eq("airtable_proposal_id", f"library:{document_id}").execute()
+        library_store.table(supabase, "proposal_embeddings").delete().eq("airtable_proposal_id", f"library:{document_id}").execute()
     if ref and row.get("kind") == "cv":
-        supabase.table("cv_embeddings").delete().eq("airtable_consultant_id", str(row.get("consultant_id") or "")).execute()
-    supabase.table("library_documents").update(
+        library_store.table(supabase, "cv_embeddings").delete().eq("airtable_consultant_id", str(row.get("consultant_id") or "")).execute()
+    library_store.table(supabase, "library_documents").update(
         {"archived_at": _now(), "archived_by": email, "updated_at": _now()}
     ).eq("id", document_id).execute()
     _event(supabase, document_id, email, "archived", {})
@@ -694,7 +726,7 @@ def restore_document(supabase, session: dict, document_id: str) -> tuple[bool, s
     if not is_admin(session):
         return False, "Only a library admin can restore a document"
     email, _name = actor(session)
-    supabase.table("library_documents").update(
+    library_store.table(supabase, "library_documents").update(
         {"archived_at": None, "archived_by": None, "updated_at": _now()}
     ).eq("id", document_id).execute()
     _event(supabase, document_id, email, "restored", {})

@@ -7,6 +7,8 @@ from application code.
 
 from __future__ import annotations
 
+from database import library_store
+
 from loguru import logger
 
 from intelligence.competitors import AwardFact
@@ -259,8 +261,7 @@ def load_proposal_embedding_rows(limit: int = 200) -> list[dict]:
     """Fail-open scan of proposal_embeddings for relationship extraction."""
     try:
         result = (
-            _client()
-            .table("proposal_embeddings")
+            library_store.table(_client(), "proposal_embeddings")
             .select("airtable_proposal_id, project_title, content_chunk, metadata")
             .limit(max(1, min(int(limit), 500)))
             .execute()

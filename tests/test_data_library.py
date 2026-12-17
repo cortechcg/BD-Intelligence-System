@@ -247,7 +247,9 @@ def test_importer_is_idempotent_reconciles_manifest_and_keeps_restricted_files_m
     assert first["database_verified"] == first["database_expected"] == 3
     assert first["missing_from_database"] == []
     assert first["database_error"] == ""
-    assert first["restricted"] == 1
+    # Financial proposals are restricted too (restricted classes, 16 Dec 2026): the bank statement and the CHIP financial proposal.
+    assert first["restricted"] == 2
+    assert store.rows["third"]["restricted"] is True and store.rows["third"]["extracted_text"] is None
     assert first["metadata_rows_written"] == 3
     assert second["metadata_rows_written"] == 3
     assert store.upsert_calls == 6
@@ -256,7 +258,8 @@ def test_importer_is_idempotent_reconciles_manifest_and_keeps_restricted_files_m
     assert store.rows["igad"]["document_type"] == "technical_proposal"
     assert store.rows["igad"]["outcome_status"] == "submitted"
     assert store.rows["third"]["third_party"] is True
-    assert store.rows["third"]["outcome_status"] == "lost"
+    # Its "not selected" wording is in the body, which is no longer read for a restricted financial proposal.
+    assert store.rows["third"]["outcome_status"] == "unknown"
     assert store.rows["bank"]["restricted"] is True
     assert store.rows["bank"]["extracted_text"] is None
     assert store.rows["bank"]["extraction_status"] == "restricted"

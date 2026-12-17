@@ -17,6 +17,7 @@ pytestmark = pytest.mark.skipif(not URL, reason="BD_TEST_DATABASE_URL not set")
 ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "sql" / "bd_cortech" / "001_bd_cortech_library.sql"
 SQL4 = ROOT / "sql" / "bd_cortech" / "004_ingestion_and_access.sql"
+SQL5 = ROOT / "sql" / "bd_cortech" / "005_dashboard_upload_and_cv_access.sql"
 TABLES = ("bd_download_grants bd_audit_log bd_app_users ingestion_queue ingestion_cursors learning_events model_versions training_runs training_pairs training_dataset_versions style_artifacts "
           "document_chunks corporate_documents project_deliverables contracts certificates cv_library eois "
           "financial_proposals technical_proposals cortech_documents cortech_projects document_objects").split()
@@ -34,6 +35,8 @@ def conn():
     c.execute(SQL.read_text())  # idempotent
     c.execute(SQL4.read_text())
     c.execute(SQL4.read_text())
+    c.execute(SQL5.read_text())
+    c.execute(SQL5.read_text())
     c.autocommit = False
     yield c
     c.rollback()
@@ -312,3 +315,60 @@ def test_cvs_are_restricted_personal_data(conn):
         conn.execute("INSERT INTO cortech_documents (doc_type, lifecycle, origin, original_filename, content_hash, restricted) "
                      "VALUES ('cv', 'reference', 'manual', 'a.pdf', NULL, FALSE)")
     conn.rollback()
+
+
+# ── Dashboard upload through the canonical flow (005) ──────────────────────
+
+def test_dashboard_upload_stages_for_review_with_dedupe_and_audit(conn, store):
+    from dashboard import canonical_upload
+    from database import bd_db
+    _users(conn)
+    data = b"%PDF-1.4 technical proposal bytes"
+    r = canonical_upload.stage_dashboard_upload(conn, store, actor="editor@cortechcgl.com", kind="proposal",
+                                                filename="Technical Proposal Upload.pdf", data=data,
+                                                mime_type="application/pdf", meta={"proposal_type": "technical"})
+    assert r["ok"] and r["status"] == "pending_review"
+    q = conn.execute("SELECT source, status, uploaded_by, proposed_doc_type FROM ingestion_queue").fetchone()
+    assert (q["source"], q["status"], q["uploaded_by"], q["proposed_doc_type"]) == ("dashboard_upload", "pending_review", "editor@cortechcgl.com", "technical_proposal")
+    obj = conn.execute("SELECT staged_at FROM document_objects").fetchone()
+    assert obj["staged_at"] is not None
+    assert conn.execute("SELECT count(*) AS n FROM cortech_documents").fetchone()["n"] == 0
+    assert conn.execute("SELECT count(*) AS n FROM bd_integrity_issues WHERE issue = 'orphan_object'").fetchone()["n"] == 0
+    again = canonical_upload.stage_dashboard_upload(conn, store, actor="editor@cortechcgl.com", kind="proposal",
+                                                    filename="Technical Proposal Upload (1).pdf", data=data,
+                                                    mime_type="application/pdf", meta={})
+    assert again["duplicate"] is True
+    assert conn.execute("SELECT count(*) AS n FROM ingestion_queue").fetchone()["n"] == 1
+    denied = canonical_upload.stage_dashboard_upload(conn, store, actor="viewer@cortechcgl.com", kind="proposal",
+                                                     filename="Another.pdf", data=b"other", mime_type="application/pdf", meta={})
+    assert denied["ok"] is False
+    tor = canonical_upload.stage_dashboard_upload(conn, store, actor="editor@cortechcgl.com", kind="proposal",
+                                                  filename="Terms of Reference Endline.pdf", data=b"tor", mime_type="application/pdf", meta={})
+    assert tor["ok"] is False and "opportunity pipeline" in tor["reason"]
+    doc = bd_db.approve_ingestion(conn, "editor@cortechcgl.com", r["ingestion_id"])
+    row = conn.execute("SELECT origin, lifecycle FROM cortech_documents WHERE id = %s", (doc,)).fetchone()
+    assert (row["origin"], row["lifecycle"]) == ("dashboard_upload", "submitted")
+    assert conn.execute("SELECT staged_at FROM document_objects").fetchone()["staged_at"] is None
+    dup = canonical_upload.stage_dashboard_upload(conn, store, actor="editor@cortechcgl.com", kind="proposal",
+                                                  filename="again.pdf", data=data, mime_type="application/pdf", meta={})
+    assert dup["duplicate"] is True and str(dup["existing_id"]) == str(doc)
+    actions = [a["detail"] for a in conn.execute("SELECT detail FROM bd_audit_log WHERE action IN ('stage', 'denied') ORDER BY id")]
+    assert any("dashboard upload pending_review" in (a or "") for a in actions)
+    assert any("upload duplicate" in (a or "") for a in actions)
+    assert any((a or "").startswith("upload:") for a in actions)
+
+
+def test_dashboard_cv_upload_is_restricted_and_needs_restricted_admin(conn, store):
+    from dashboard import canonical_upload
+    from database import bd_db
+    _users(conn)
+    r = canonical_upload.stage_dashboard_upload(conn, store, actor="editor@cortechcgl.com", kind="cv",
+                                                filename="Jane Doe CV.pdf", data=b"cv bytes", mime_type="application/pdf",
+                                                meta={}, consultant_id=None)
+    assert r.get("status") == "pending_review", r
+    q = conn.execute("SELECT proposed_doc_type, extracted_text FROM ingestion_queue").fetchone()
+    assert q["proposed_doc_type"] == "cv" and q["extracted_text"] is None
+    with pytest.raises(PermissionError):
+        bd_db.approve_ingestion(conn, "editor@cortechcgl.com", r["ingestion_id"])
+    doc = bd_db.approve_ingestion(conn, "fin@cortechcgl.com", r["ingestion_id"])
+    assert conn.execute("SELECT restricted FROM cortech_documents WHERE id = %s", (doc,)).fetchone()["restricted"] is True

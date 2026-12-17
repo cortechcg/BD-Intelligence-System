@@ -35,6 +35,8 @@ Nothing is invented or inferred from a name. Rules, all stated on the page:
 """
 from __future__ import annotations
 
+from database import library_store
+
 import json
 import re
 from collections import defaultdict
@@ -419,7 +421,7 @@ def _fetch_rows(sb) -> list[dict]:
     start = 0
     while True:
         batch = (
-            sb.table("proposal_embeddings")
+            library_store.table(sb, "proposal_embeddings")
             .select("airtable_proposal_id,project_title,won,metadata")
             .range(start, start + PAGE - 1)
             .execute()
@@ -436,7 +438,7 @@ def _archived_library_ids(sb) -> set[str]:
     """Embedding rows for library documents that were archived are not track record."""
     try:
         rows = (
-            sb.table("library_documents").select("id").not_.is_("archived_at", "null").execute().data or []
+            library_store.table(sb, "library_documents").select("id").not_.is_("archived_at", "null").execute().data or []
         )
     except Exception:
         return set()

@@ -1,3 +1,4 @@
+from database import library_store
 """
 ╔══════════════════════════════════════════════════════════════════╗
 ║              CORTECH CV EMBEDDER SCRIPT                          ║
@@ -259,7 +260,7 @@ def list_field(fields: dict, key: str) -> list:
 
 def table_count(supabase, table_name: str) -> int:
     def _count():
-        result = supabase.table(table_name).select("id", count="exact").limit(1).execute()
+        result = library_store.table(supabase, table_name).select("id", count="exact").limit(1).execute()
         return result.count if result.count is not None else len(result.data or [])
 
     return retry_on_transient(_count, label=f"{table_name} count")
@@ -274,7 +275,7 @@ def existing_embedding_row_id(
     """Return an existing embedding row id, or '' if none."""
 
     def _lookup():
-        existing = supabase.table(table_name).select("id").eq(
+        existing = library_store.table(supabase, table_name).select("id").eq(
             lookup_column, lookup_value
         ).execute()
         rows = existing.data or []
@@ -302,7 +303,7 @@ def store_single_embedding_row(
     constraint. This project table currently allows duplicates, so we repair by
     updating one row and deleting stale duplicates for the same Airtable ID.
     """
-    existing = supabase.table(table_name).select("id").eq(
+    existing = library_store.table(supabase, table_name).select("id").eq(
         lookup_column, lookup_value
     ).execute()
     rows = existing.data or []
@@ -314,7 +315,7 @@ def store_single_embedding_row(
             rows[0],
         )
         keep_id = keep["id"]
-        supabase.table(table_name).update(payload).eq("id", keep_id).execute()
+        library_store.table(supabase, table_name).update(payload).eq("id", keep_id).execute()
 
         duplicate_ids = [
             row["id"] for row in rows
@@ -322,14 +323,14 @@ def store_single_embedding_row(
         ]
         duplicate_count = len(duplicate_ids)
         for duplicate_id in duplicate_ids:
-            supabase.table(table_name).delete().eq("id", duplicate_id).execute()
+            library_store.table(supabase, table_name).delete().eq("id", duplicate_id).execute()
         action = "updated"
     else:
-        inserted = supabase.table(table_name).insert(payload).execute()
+        inserted = library_store.table(supabase, table_name).insert(payload).execute()
         keep_id = inserted.data[0]["id"] if inserted.data else ""
         action = "inserted"
 
-    verification = supabase.table(table_name).select("id").eq(
+    verification = library_store.table(supabase, table_name).select("id").eq(
         lookup_column, lookup_value
     ).execute()
     verified_rows = verification.data or []
@@ -369,7 +370,7 @@ def consultant_embed_records(supabase) -> list[dict]:
     start = 0
     while True:
         res = (
-            supabase.table("consultants")
+            library_store.table(supabase, "consultants")
             .select(
                 "id,full_name,role_title,cv_text,thematic_expertise,"
                 "geographic_experience,languages,tools,seniority_level,"
@@ -538,7 +539,7 @@ def embed_consultant_cv(
         )
 
         try:
-            supabase.table("consultants").update(
+            library_store.table(supabase, "consultants").update(
                 {"embedding_id": embedding_id}
             ).contains("legacy_ids", [airtable_id]).execute()
         except Exception as e:
