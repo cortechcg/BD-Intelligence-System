@@ -33,8 +33,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from loguru import logger
 
-from config import CLAUDE_MODEL, RSS_FEEDS
+from config import CLAUDE_MODEL, MAX_DOCUMENT_BYTES, MAX_GDRIVE_FILES, RSS_FEEDS
 from dashboard import auth, queries, settings, triggers
+from dashboard.uploads import UploadTooLarge, read_limited
 from database.supabase_client import (
     save_accepted_outline,
     seed_auto_pipeline,
@@ -138,26 +139,6 @@ CANCEL_COPY = (
 )
 
 
-# ── security headers ────────────────────────────────────────────────────────
-
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "same-origin")
-    # Tender titles and model prose are rendered on these pages. Jinja
-    # autoescapes them; this is the second layer. Inline style is used only
-    # for chart-bar widths; inline script for the poll/notify snippet.
-    response.headers.setdefault(
-        "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-        "script-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; "
-        "frame-ancestors 'none'; base-uri 'none'",
-    )
-    return response
-
-
 # ── session ─────────────────────────────────────────────────────────────────
 
 def current_session(request: Request) -> dict | None:
@@ -181,6 +162,84 @@ async def enforce_auth(request: Request, call_next):
             return JSONResponse({"error": "sign in required"}, status_code=401)
         return RedirectResponse("/auth/login", status_code=302)
     return await call_next(request)
+
+
+# ── security headers, https, upload size ────────────────────────────────────
+# Registered AFTER enforce_auth on purpose: the last middleware added is the
+# outermost, so these headers, the https redirect and the upload-size check
+# also cover the 302/401 responses that enforce_auth returns itself.
+
+_UPLOAD_OVERHEAD_BYTES = 2 * 1024 * 1024  # multipart framing + the form's text fields
+
+
+def _upload_body_limits() -> dict[str, int]:
+    """Largest acceptable request body per upload route (files x cap + framing)."""
+    from dashboard import library as library_mod
+
+    per_file = MAX_DOCUMENT_BYTES
+    return {
+        "/opportunity/final-grade": per_file + _UPLOAD_OVERHEAD_BYTES,
+        "/library/upload": per_file * library_mod.MAX_FILES + _UPLOAD_OVERHEAD_BYTES,
+        "/trigger/url": per_file * MAX_GDRIVE_FILES + _UPLOAD_OVERHEAD_BYTES,
+    }
+
+
+def _forwarded_proto(request: Request) -> str:
+    """Scheme the client used, per the trusted proxy chain (Cloudflare -> HAProxy).
+
+    An empty string means no proxy header was present (a direct/internal call).
+    """
+    raw = request.headers.get("x-forwarded-proto", "")
+    return raw.split(",")[0].strip().lower()
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    path = request.url.path
+    proto = _forwarded_proto(request)
+    is_https = (proto or request.url.scheme) == "https"
+
+    # Optional http -> https redirect. Only when the proxy explicitly says the
+    # client used plain http, and never for /healthz (origin peering and the
+    # container health check speak plain http).
+    if settings.FORCE_HTTPS and proto == "http" and path != "/healthz":
+        target = request.url.replace(scheme="https")
+        return RedirectResponse(str(target), status_code=308)
+
+    # Refuse an oversized upload from its declared length before reading any of
+    # it. The per-file streaming check in dashboard.uploads covers chunked
+    # requests that declare no length.
+    if request.method == "POST" and path in _upload_body_limits():
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > _upload_body_limits()[path]:
+            response = PlainTextResponse("Upload too large.", status_code=413)
+            response.headers["Connection"] = "close"
+            return _apply_security_headers(response, is_https)
+
+    response = await call_next(request)
+    return _apply_security_headers(response, is_https)
+
+
+def _apply_security_headers(response, is_https: bool):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if is_https:
+        # No includeSubDomains / preload: those would commit every other
+        # cortechcgl.com subdomain to https for a year.
+        response.headers.setdefault(
+            "Strict-Transport-Security", f"max-age={settings.HSTS_MAX_AGE_SECONDS}"
+        )
+    # Tender titles and model prose are rendered on these pages. Jinja
+    # autoescapes them; this is the second layer. Inline style is used only
+    # for chart-bar widths; inline script for the poll/notify snippet.
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'",
+    )
+    return response
 
 
 def _base_context(request: Request, view: str) -> dict:
@@ -293,9 +352,12 @@ def auth_callback(request: Request, code: str = "", state: str = "", error: str 
     return response
 
 
-@app.get("/auth/logout")
-def logout():
-    response = RedirectResponse("/auth/login", status_code=302)
+@app.post("/auth/logout")
+async def logout(request: Request, session: dict = Depends(require_session)):
+    """POST + CSRF so a third-party page cannot sign people out (img/link GET)."""
+    form = await request.form()
+    _check_csrf(session, str(form.get("csrf_token") or ""))
+    response = RedirectResponse("/auth/login", status_code=303)
     response.delete_cookie(settings.SESSION_COOKIE_NAME, path="/")
     return response
 
@@ -965,9 +1027,12 @@ async def trigger_url(request: Request, session: dict = Depends(require_session)
         filename = getattr(item, "filename", None)
         read_fn = getattr(item, "read", None)
         if filename and callable(read_fn):
-            data = await read_fn()
+            try:
+                data = await read_limited(item, MAX_DOCUMENT_BYTES)
+            except UploadTooLarge:
+                return _flash("/", f"{filename} exceeds the {MAX_DOCUMENT_BYTES // (1024 * 1024)} MiB size limit.", "stop")
             if data:
-                uploaded_pairs.append((str(filename), bytes(data)))
+                uploaded_pairs.append((str(filename), data))
 
     extracted_title = ""
     extracted_text = ""
@@ -1215,8 +1280,10 @@ async def grade_final_version(request: Request, session: dict = Depends(require_
     filename = str(getattr(upload, "filename", "") or "").strip()
     data = b""
     if upload is not None and hasattr(upload, "read"):
-        raw = await upload.read()
-        data = bytes(raw or b"")
+        try:
+            data = await read_limited(upload, MAX_DOCUMENT_BYTES)
+        except UploadTooLarge:
+            return _flash(back, f"{filename or 'The file'} exceeds the {MAX_DOCUMENT_BYTES // (1024 * 1024)} MiB size limit.", "stop")
     if not data:
         return _flash(back, "Choose the Word, PDF, or text file to grade.", "stop")
 
@@ -1606,13 +1673,21 @@ async def library_upload(request: Request, session: dict = Depends(require_sessi
         return _flash("/library", consultant_error, "stop")
     results = []
     for index, item in enumerate(uploads):
-        data = await item.read()
+        try:
+            data = await read_limited(item, MAX_DOCUMENT_BYTES)
+        except UploadTooLarge:
+            results.append({
+                "ok": False,
+                "filename": str(item.filename),
+                "reason": f"The file is larger than {MAX_DOCUMENT_BYTES // (1024 * 1024)} MiB",
+            })
+            continue
         results.append(library_mod.store_upload(
             supabase,
             session,
             kind=kind,
             filename=str(item.filename),
-            data=bytes(data or b""),
+            data=data,
             meta=_meta_from_form(form, index),
             consultant_id=consultant_id,
         ))
