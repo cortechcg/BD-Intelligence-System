@@ -52,6 +52,15 @@ SESSION_SECRET = (os.getenv("DASHBOARD_SESSION_SECRET") or "").strip()
 SESSION_MAX_AGE_SECONDS = int(os.getenv("DASHBOARD_SESSION_MAX_AGE") or 43200)  # 12h
 SESSION_COOKIE_NAME = "cortech_bd_session"
 
+# HTTPS enforcement behind Cloudflare Tunnel -> HAProxy. Off by default so a
+# deploy can never loop or lock anyone out: Cloudflare already terminates TLS.
+# When on, a request is redirected only if the proxy explicitly says it arrived
+# over plain http (X-Forwarded-Proto: http). /healthz and direct internal calls
+# (no X-Forwarded-Proto) are never redirected.
+FORCE_HTTPS = (os.getenv("DASHBOARD_FORCE_HTTPS") or "false").strip().lower() in ("1", "true", "yes", "on")
+# HSTS is only ever sent on responses that arrived over https.
+HSTS_MAX_AGE_SECONDS = int(os.getenv("DASHBOARD_HSTS_MAX_AGE") or 31536000)
+
 #: Off only for local development against http://127.0.0.1.
 COOKIE_SECURE = (os.getenv("DASHBOARD_COOKIE_SECURE") or "true").lower() != "false"
 

@@ -82,6 +82,21 @@ def read_session(token: str | None) -> dict | None:
     return data
 
 
+_CSRF_KEY_LABEL = b"csrf-token-key"
+
+
+def _csrf_key() -> bytes:
+    """CSRF signing key, domain-separated from the session secret.
+
+    The raw DASHBOARD_SESSION_SECRET signs the session cookie (itsdangerous).
+    Using it directly as the CSRF HMAC key too would put one key behind two
+    unrelated MACs. HMAC(secret, label) gives a distinct 32-byte key, so a CSRF
+    token can never be confused with, or be used to attack, a session signature.
+    Callers must have checked that SESSION_SECRET is set.
+    """
+    return hmac.new(settings.SESSION_SECRET.encode(), _CSRF_KEY_LABEL, sha256).digest()
+
+
 def csrf_token(session: dict | None) -> str:
     """Stateless per-session CSRF token.
 
@@ -91,7 +106,7 @@ def csrf_token(session: dict | None) -> str:
     if not session or not settings.SESSION_SECRET:
         return ""
     msg = f"{session.get('email','')}|{session.get('iat','')}".encode()
-    return hmac.new(settings.SESSION_SECRET.encode(), msg, sha256).hexdigest()
+    return hmac.new(_csrf_key(), msg, sha256).hexdigest()
 
 
 def csrf_ok(session: dict | None, supplied: str | None) -> bool:
