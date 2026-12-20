@@ -12,13 +12,31 @@ RUN pip install --no-cache-dir -r requirements.txt
 # chromium build matching this Playwright version is present.
 RUN playwright install chromium
 
-# Copy the rest of the application.
-COPY . .
+# Run as an unprivileged user, not root. The UID/GID is fixed (10001) so the
+# ownership of bind-mounted state directories on a VM is predictable: see
+# docs/SECURITY.md "Non-root container" for the one-time chown a host needs.
+# Chromium already runs with --no-sandbox (utils/browser_security.py), so the
+# switch does not change browser behaviour. Browsers in /ms-playwright and the
+# pip packages are installed above as root and stay world-readable.
+ARG APP_UID=10001
+ARG APP_GID=10001
+RUN groupadd --gid "${APP_GID}" bd \
+    && useradd --uid "${APP_UID}" --gid "${APP_GID}" --create-home --shell /usr/sbin/nologin bd
+
+# Copy the rest of the application, owned by that user (COPY --chown avoids the
+# duplicate image layer a recursive chown would add). The runtime state
+# directories are created here so a container started WITHOUT a volume is also
+# writable; bind-mounted ones take their ownership from the host.
+COPY --chown=bd:bd . .
+RUN mkdir -p data failed_saves logs output pending_proposals \
+    && chown bd:bd data failed_saves logs output pending_proposals
 
 # The web service's start script. Set the bit here rather than trusting the
 # host's mode bits to survive git/zip transport: a lost +x surfaces as
 # "not found" / "permission denied" at deploy time, not at build time.
 RUN chmod +x dashboard/start.sh
+
+USER bd
 
 # Default command = the dashboard WORKER (queue consumer, no schedule of its
 # own). It must never be `python main.py`: bare main.py is the always-on

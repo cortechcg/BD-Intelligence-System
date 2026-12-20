@@ -8,6 +8,7 @@ tender_reader, requirement_alignment.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -75,6 +76,73 @@ def _str_list(value: Any) -> list[str]:
             text = str(item).strip()
         else:
             text = str(item).strip()
+        if text:
+            out.append(text)
+    return out
+
+
+def _lenient_number(value: Any) -> Optional[float]:
+    """Pull a finite number out of '75', '75%', '75 points', 75.0. Else None.
+
+    Used for tender-stated thresholds where a strict parse would reject an
+    otherwise valid analysis (the model often keeps the unit). Never raises.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    if isinstance(value, str):
+        match = re.search(r"-?\d+(?:[.,]\d+)?", value.replace(",", ""))
+        if not match:
+            return None
+        try:
+            number = float(match.group(0))
+        except ValueError:
+            return None
+        return number if math.isfinite(number) else None
+    return None
+
+
+def _lenient_bool(value: Any) -> Optional[bool]:
+    """True/False/None from booleans or yes/no-style strings. Never raises."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"true", "yes", "y", "allowed", "permitted", "required"}:
+            return True
+        if text in {"false", "no", "n", "not allowed", "not permitted", "prohibited"}:
+            return False
+    return None
+
+
+def _lenient_str_list(value: Any) -> list[str]:
+    """Like _str_list, but dict items become their text instead of failing."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        if item is None or isinstance(item, bool):
+            continue
+        if isinstance(item, dict):
+            text = " — ".join(
+                str(item.get(key)).strip()
+                for key in ("requirement", "name", "condition", "text", "description", "quote")
+                if item.get(key)
+            )
+        elif isinstance(item, list):
+            text = "; ".join(str(x).strip() for x in item if x)
+        else:
+            text = str(item).strip()
+        text = " ".join(text.split())
         if text:
             out.append(text)
     return out
@@ -305,6 +373,147 @@ class BidAnalysisExtraction(_ExtractionModel):
         return _str_list(value)
 
 
+class EligibilityExtraction(_ExtractionModel):
+    """Who may bid at all. Every field is optional; older analyses lack it."""
+
+    requirements: list[str] = Field(default_factory=list)
+    disqualifiers: list[str] = Field(default_factory=list)
+    joint_venture_allowed: Optional[bool] = None
+    joint_venture_conditions: list[str] = Field(default_factory=list)
+    local_registration_required: Optional[bool] = None
+    registration_countries: list[str] = Field(default_factory=list)
+    nationality_restrictions: list[str] = Field(default_factory=list)
+    minimum_years_experience: Optional[float] = None
+    minimum_similar_assignments: Optional[float] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_list(cls, value: Any) -> Any:
+        # A bare list of conditions is still eligibility evidence.
+        if isinstance(value, list):
+            return {"requirements": value}
+        if isinstance(value, str):
+            return {"requirements": [value]} if value.strip() else {}
+        if value is None:
+            return {}
+        return value
+
+    @field_validator(
+        "requirements",
+        "disqualifiers",
+        "joint_venture_conditions",
+        "registration_countries",
+        "nationality_restrictions",
+        mode="before",
+    )
+    @classmethod
+    def _lists(cls, value: Any) -> list[str]:
+        return _lenient_str_list(value)
+
+    @field_validator("joint_venture_allowed", "local_registration_required", mode="before")
+    @classmethod
+    def _bools(cls, value: Any) -> Optional[bool]:
+        return _lenient_bool(value)
+
+    @field_validator("minimum_years_experience", "minimum_similar_assignments", mode="before")
+    @classmethod
+    def _numbers(cls, value: Any) -> Optional[float]:
+        number = _lenient_number(value)
+        return number if number is not None and number >= 0 else None
+
+
+EVALUATION_METHODS = ("QCBS", "QBS", "LCS", "FBS", "CQS", "SSS", "LPTA", "OTHER")
+
+
+class EvaluationMethodExtraction(_ExtractionModel):
+    """How the buyer combines technical and financial scores."""
+
+    method: Optional[str] = None
+    technical_weight_percent: Optional[float] = None
+    financial_weight_percent: Optional[float] = None
+    technical_pass_mark: Optional[float] = None
+    technical_max_score: Optional[float] = None
+    quote: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_none(cls, value: Any) -> Any:
+        if value is None or isinstance(value, (str, list)):
+            return {"method": value} if isinstance(value, str) and value.strip() else {}
+        return value
+
+    @field_validator("method", mode="before")
+    @classmethod
+    def _method(cls, value: Any) -> Optional[str]:
+        if value is None or isinstance(value, (bool, dict, list)):
+            return None
+        text = " ".join(str(value).split()).strip()
+        if not text:
+            return None
+        upper = text.upper()
+        for code in EVALUATION_METHODS:
+            if re.search(rf"\b{code}\b", upper):
+                return code
+        if re.search(r"QUALITY.{0,5}(AND|&).{0,5}COST", upper):
+            return "QCBS"
+        if re.search(r"LEAST.{0,3}COST", upper):
+            return "LCS"
+        if re.search(r"FIXED.{0,3}BUDGET", upper):
+            return "FBS"
+        if re.search(r"CONSULTANT.{0,3}S?.{0,3}QUALIFICATION", upper):
+            return "CQS"
+        if re.search(r"QUALITY.{0,3}BASED", upper):
+            return "QBS"
+        if re.search(r"LOWEST.{0,10}(PRICE|EVALUATED|TECHNICALLY)", upper):
+            return "LPTA"
+        return text[:80]
+
+    @field_validator("quote", mode="before")
+    @classmethod
+    def _quote(cls, value: Any) -> Optional[str]:
+        if value is None or isinstance(value, (bool, dict, list)):
+            return None
+        text = " ".join(str(value).split()).strip()
+        return text[:400] or None
+
+    @field_validator(
+        "technical_weight_percent",
+        "financial_weight_percent",
+        "technical_pass_mark",
+        "technical_max_score",
+        mode="before",
+    )
+    @classmethod
+    def _numbers(cls, value: Any) -> Optional[float]:
+        number = _lenient_number(value)
+        return number if number is not None and number > 0 else None
+
+    def pass_mark_percent(self) -> Optional[float]:
+        return technical_pass_mark_percent(self.model_dump())
+
+
+def technical_pass_mark_percent(evaluation_method: Any) -> Optional[float]:
+    """The tender's minimum technical score as a percentage, or None.
+
+    Accepts a raw dict from any analysis vintage. A mark stated on a non-100
+    scale ("700 of 1000 points") is converted when the maximum is known; a
+    mark that cannot be read as a percentage is ignored rather than guessed.
+    """
+    if not isinstance(evaluation_method, dict):
+        return None
+    mark = _lenient_number(evaluation_method.get("technical_pass_mark"))
+    if mark is None or mark <= 0:
+        return None
+    maximum = _lenient_number(evaluation_method.get("technical_max_score"))
+    if maximum and maximum > 0 and maximum != 100:
+        mark = 100.0 * mark / maximum
+    if 0 < mark <= 1:
+        mark *= 100.0  # 0.75 written as a fraction
+    if mark <= 0 or mark > 100:
+        return None
+    return round(mark, 2)
+
+
 def _object_or_empty(value: Any, name: str) -> dict:
     if value is None:
         return {}
@@ -334,6 +543,10 @@ class AnalysisPayload(_ExtractionModel):
         default_factory=SubmissionRequirementsExtraction
     )
     bid_analysis: BidAnalysisExtraction = Field(default_factory=BidAnalysisExtraction)
+    eligibility: EligibilityExtraction = Field(default_factory=EligibilityExtraction)
+    evaluation_method: EvaluationMethodExtraction = Field(
+        default_factory=EvaluationMethodExtraction
+    )
 
     @model_validator(mode="before")
     @classmethod

@@ -204,19 +204,28 @@ def test_outline_adds_safeguarding_only_when_tor_mentions_psea():
     assert with_psea["sections"][0]["key"] == "management_and_quality_assurance"
     absent = tender_reader.plan_draft_outline(
         {"prescribed_sections": ["Management and quality assurance"], "tor_text": "Submit a clear management plan."},
-        {"evaluation_criteria": criteria},
+        {"evaluation_criteria": [{"name": "2.4 Management plan"}]},
     )
     assert not any("safeguarding_prompt" in item for item in absent["sections"])
 
 
-def test_eoi_outline_appends_work_plan_unless_heading_already_present():
+def test_eoi_outline_appends_work_plan_only_when_the_tender_asks():
     missing = tender_reader.plan_draft_outline(
         {"prescribed_sections": ["Firm profile", "Relevant experience"]},
         submission_type="EOI",
     )
-    work = [item for item in missing["sections"] if item["key"] == "work_plan"]
+    assert not [item for item in missing["sections"] if item["key"] == "work_plan"]
+    assert missing["work_plan_required"] is False
+    asked = tender_reader.plan_draft_outline(
+        {"prescribed_sections": ["Firm profile", "Relevant experience"]},
+        submission_type="EOI",
+        tor_text="The EOI shall include a brief work plan and an indicative Gantt chart.",
+    )
+    work = [item for item in asked["sections"] if item["key"] == "work_plan"]
     assert len(work) == 1
     assert work[0]["group_max_words"] == 400
+    assert work[0]["route"] == "work_plan"
+    assert work[0]["require_gantt"] is True
     present = tender_reader.plan_draft_outline(
         {"prescribed_sections": ["Firm profile", "Project timeline"]},
         submission_type="EOI",
@@ -491,9 +500,9 @@ def test_admin_packing_list_alone_is_not_a_proposal_outline():
 
 def test_page_budget_and_gantt_detection():
     one = tender_reader.parse_page_budget("maximum of one page")
-    assert one["max_words"] == 300
+    assert one["max_words"] == tender_reader.WORDS_PER_PAGE == 400
     three = tender_reader.parse_page_budget("max 3 pages")
-    assert three["max_words"] == 900
+    assert three["max_words"] == 1200
     words = tender_reader.parse_page_budget("450 words")
     assert words["max_words"] == 450
     table = (

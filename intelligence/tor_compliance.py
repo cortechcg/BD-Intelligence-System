@@ -1,6 +1,8 @@
 """Point-by-point audit of a drafted response against its ToR."""
 import re
 
+from intelligence.page_budget import pages_to_words
+
 
 def _items(value):
     if value is None:
@@ -30,8 +32,9 @@ def build_tor_breakdown(lock, analysis, submission_type):
     if limit is None:
         pages = numeric(page_limit)
         if pages:
-            # A ten-page technical proposal is a 5,000-word envelope.
-            limit = pages * 500
+            # Same words-per-page standard as the section budgets
+            # (intelligence/page_budget.py): ten pages is 4,000 words.
+            limit = pages_to_words(pages)
     if limit is None and str(submission_type or "").upper() == "EOI":
         limit = 4000
     sections = lock.get("submission_outline") or lock.get("sections") or analysis.get("submission_outline") or []
@@ -73,6 +76,9 @@ def build_tor_breakdown(lock, analysis, submission_type):
         "required_sections": _items(lock.get("required_sections") or lock.get("prescribed_sections")),
         "deliverables": _items(lock.get("deliverables") or analysis.get("deliverables")),
         "criterion_owners": owners,
+        # Full proposals always carry a work plan. An EOI carries one only
+        # when the tender asks (proposal_writer sets this from the documents).
+        "work_plan_required": str(submission_type or "").upper() != "EOI",
     }
 
 
@@ -125,6 +131,7 @@ def check_tor_compliance(sections, breakdown):
     breakdown = breakdown if isinstance(breakdown, dict) else {}
     meta_keys = {
         "tor_breakdown", "tor_compliance", "document_lock", "tender_brief",
+        "eligibility_check", "extraction_warnings",
         "win_strategy", "submission_outline", "section_order", "quality_gate",
         "claim_grounding", "requirement_alignment", "format_compliance",
         "quality_score", "panel_grade", "committee_grade", "claim_sheet",
@@ -162,6 +169,7 @@ def check_tor_compliance(sections, breakdown):
     for item in _items(breakdown.get("eligibility")):
         label = item.get("name") or item.get("requirement") or str(item) if isinstance(item, dict) else str(item)
         add(label, "eligibility", "", texts)
+    work_plan_required = breakdown.get("work_plan_required", True) is not False
     work_sections = [
         key for key, value in draft_sections.items()
         if re.search(r"work[ -]?plan|timeline|schedule", key.replace("_", " "), re.I)
@@ -171,7 +179,8 @@ def check_tor_compliance(sections, breakdown):
     dated = bool(re.search(r"\b(?:week|month|day)\s*\d+|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}|\b20\d{2}-\d{2}", work_text, re.I))
     activities = bool(re.search(r"\b(phase|activity|deliverable|milestone|fieldwork|inception|validation)\b", work_text, re.I))
     work_status = "MET" if work_sections and dated and activities else ("PARTIAL" if work_sections else "MISSING")
-    rows.append({"item": "Work plan with timed activities and deliverables", "kind": "work_plan", "status": work_status, "section": work_sections[0] if work_sections else ""})
+    if work_plan_required:
+        rows.append({"item": "Work plan with timed activities and deliverables", "kind": "work_plan", "status": work_status, "section": work_sections[0] if work_sections else ""})
     count = len(_words(texts))
     limit = breakdown.get("length_limit_words")
     over = bool(limit and count > int(limit))

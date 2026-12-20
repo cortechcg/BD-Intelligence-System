@@ -530,3 +530,14 @@ button[hidden], .live-empty[hidden], [hidden] { display: none !important; }
   .signin-specimen { padding: 14px; }
   .signin-card { padding: 26px 20px; }
 }
+
+/* Sign out is a POST form (CSRF-protected), styled like the former link. */
+.who .who__logout { margin: 0; display: inline-flex; }
+.who .who__signout {
+  appearance: none; background: none; border: 0; margin: 0; padding: 0; cursor: pointer;
+  font: inherit; font-size: var(--t13); color: #ece6dc;
+  text-decoration: underline; text-decoration-color: var(--line-input); text-underline-offset: 3px;
+}
+.who .who__signout:hover { color: var(--fill); text-decoration-color: currentColor; }
+.who .who__signout:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+@media (max-width: 900px) { .who .who__signout { min-height: 44px; padding: 0 2px; } }

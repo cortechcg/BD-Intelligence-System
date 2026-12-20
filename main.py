@@ -576,7 +576,7 @@ def submit_single_url(
     sections = result.get("proposal_sections", {})
     _skip_keys = {
         "lightweight", "lightweight_reason", "submission_type", "quality_score",
-        "claim_grounding", "tender_brief", "win_strategy", "document_lock",
+        "claim_grounding", "tender_brief", "win_strategy", "document_lock", "eligibility_check", "extraction_warnings",
         "section_order", "omitted_financial", "submission_outline",
         "claim_sheet", "draft_editor", "required_attachments", "required_forms",
         "format_compliance", "requirement_alignment", "panel_grade", "quality_gate",

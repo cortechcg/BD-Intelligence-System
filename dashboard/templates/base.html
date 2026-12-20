@@ -180,7 +180,7 @@
       <div class="who">
         <span class="who__avatar" aria-hidden="true">{{ viewer[:1] | upper }}</span>
         <span class="email">{{ viewer }}</span>
-        {% if url_logout %}<a href="{{ url_logout }}">Sign out</a>{% endif %}
+        {% if url_logout %}<form method="post" action="{{ url_logout }}" class="who__logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="who__signout">Sign out</button></form>{% endif %}
       </div>
       {% endif %}
     </div>
