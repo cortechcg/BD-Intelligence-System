@@ -31,8 +31,11 @@ from intelligence.tender_reader import (
     build_format_compliance,
     build_tor_brief,
     build_win_strategy,
+    ensure_eoi_work_plan,
+    eoi_work_plan_request,
     extract_document_lock,
     format_document_lock,
+    merge_analysis_into_lock,
     parse_page_budget,
     plan_draft_outline,
     tender_documents_block,
@@ -74,6 +77,8 @@ DRAFT_META_KEYS = frozenset({
     "tender_brief",
     "win_strategy",
     "document_lock",
+    "eligibility_check",
+    "extraction_warnings",
     "tor_breakdown",
     "tor_compliance",
     "section_order",
@@ -509,7 +514,7 @@ def _enforce_quality_gate(
         sections["quality_gate"] = {
             "status": quality_gate.BLOCKED,
             "score": 0.0,
-            "bar": quality_gate.QUALITY_BAR,
+            "bar": quality_gate.effective_bar(analysis),
             "headline": f"Quality gate could not score this draft ({type(e).__name__}); BLOCKED.",
             "blockers": [{"kind": "gate_error", "section": "", "text": str(e)[:120]}],
             "rows": [],
@@ -697,6 +702,8 @@ def _draft_meta(system_blocks: list[dict]) -> dict:
                 "document_lock": block.get("document_lock") or "",
                 "tor_breakdown": block.get("tor_breakdown") or {},
                 "submission_outline": block.get("submission_outline") or {},
+                "eligibility_check": block.get("eligibility_check") or {},
+                "extraction_warnings": block.get("extraction_warnings") or [],
             }
     return {}
 
@@ -712,6 +719,10 @@ def _attach_draft_meta(sections: dict, system_blocks: list[dict]) -> dict:
         sections["document_lock"] = meta["document_lock"]
     if meta.get("tor_breakdown"):
         sections["tor_breakdown"] = meta["tor_breakdown"]
+    if meta.get("eligibility_check"):
+        sections["eligibility_check"] = meta["eligibility_check"]
+    if meta.get("extraction_warnings"):
+        sections["extraction_warnings"] = meta["extraction_warnings"]
     outline = meta.get("submission_outline") or {}
     if isinstance(outline, dict) and outline:
         sections["submission_outline"] = outline
@@ -1044,6 +1055,8 @@ _META_SECTION_KEYS = {
     "tender_brief",
     "win_strategy",
     "document_lock",
+    "eligibility_check",
+    "extraction_warnings",
     "tor_breakdown",
     "tor_compliance",
     "section_order",
@@ -1548,19 +1561,30 @@ def build_system_blocks(
     This preserves the model's trusted instruction hierarchy even if the
     tender contains prompt-looking prose or delimiter strings.
     """
+    extraction_errors: list[dict] = []
     doc_block = tender_documents_block(tor_text)
     tor_brief = build_tor_brief(
-        tor_text, analysis, doc_block=doc_block, submission_type=submission_type
+        tor_text, analysis, doc_block=doc_block, submission_type=submission_type,
+        errors=extraction_errors,
     )
     lock = extract_document_lock(
-        tor_text, analysis, doc_block=doc_block, submission_type=submission_type
+        tor_text, analysis, doc_block=doc_block, submission_type=submission_type,
+        errors=extraction_errors,
     )
+    # Hard constraints the lock pass missed but the analyzer caught (page
+    # limit, deadline, eligibility, evaluation method) still reach writers.
+    lock = merge_analysis_into_lock(lock, analysis)
+    from intelligence.eligibility_check import check_eligibility, format_eligibility_check
+    eligibility_check = check_eligibility(analysis, lock, submission_type)
+    eligibility_text = format_eligibility_check(eligibility_check)
     from intelligence.tor_compliance import build_tor_breakdown
     tor_breakdown = build_tor_breakdown(lock, analysis, submission_type)
     if isinstance(lock, dict) and lock.get("criterion_owners"):
         tor_breakdown["criterion_owners"] = lock["criterion_owners"]
     document_lock = format_document_lock(lock)
-    planned_lock_outline = plan_draft_outline(lock, analysis, submission_type)
+    planned_lock_outline = plan_draft_outline(
+        lock, analysis, submission_type, tor_text=tor_text, brief=tor_brief,
+    )
     if outline_is_accepted(accepted_outline):
         submission_outline = as_submission_outline(accepted_outline)
         for meta_key in ("omitted_financial", "required_attachments", "required_forms"):
@@ -1573,15 +1597,21 @@ def build_system_blocks(
         logger.info(f"  Drafting the outline the reviewer accepted: {names}")
     else:
         submission_outline = planned_lock_outline
-    if str(submission_type or "").upper() == "EOI" and not any(
-        re.search(r"work\s*plan|workplan|timeline|schedule", str(item.get("heading") or ""), re.I)
-        for item in submission_outline.get("sections") or [] if isinstance(item, dict)
-    ):
-        submission_outline.setdefault("sections", []).append({
-            "key": "work_plan", "heading": "Work plan", "kind": "technical",
-            "page_limit": "", "must_include": [], "route": "technical_proposal_body",
-            "require_gantt": True, "group_id": "", "group_max_words": 400,
-        })
+    if str(submission_type or "").upper() == "EOI":
+        # An EOI gets a work plan / Gantt only when the tender asks for one.
+        work_plan_request = eoi_work_plan_request(
+            lock, analysis, tor_text=tor_text, brief=tor_brief,
+        )
+        if submission_outline.get("prescribed") and submission_outline.get("sections"):
+            ensure_eoi_work_plan(submission_outline, work_plan_request)
+        submission_outline["work_plan_required"] = bool(work_plan_request.get("requested"))
+        submission_outline["work_plan_reason"] = work_plan_request.get("reason") or ""
+        tor_breakdown["work_plan_required"] = bool(work_plan_request.get("requested"))
+        logger.info(
+            "  EOI work plan "
+            + ("included" if work_plan_request.get("requested") else "not included")
+            + f": {work_plan_request.get('reason')}"
+        )
     if submission_outline.get("prescribed") and not outline_is_accepted(accepted_outline):
         names = ", ".join(
             str(item.get("heading") or "")
@@ -1612,6 +1642,7 @@ def build_system_blocks(
         extra_context=extra_context,
         submission_type=submission_type,
         matched_team_result=matched_team_result,
+        errors=extraction_errors,
     )
     guidance = _build_guidance_block(
         analysis, extra_context, submission_type, tor_brief=tor_brief
@@ -1624,6 +1655,8 @@ def build_system_blocks(
     assignment_parts = []
     if document_lock.strip():
         assignment_parts.append(document_lock.strip())
+    if eligibility_text.strip():
+        assignment_parts.append(eligibility_text.strip())
     if tor_brief.strip():
         assignment_parts.append(tor_brief.strip())
     if win_strategy.strip():
@@ -1653,7 +1686,15 @@ def build_system_blocks(
         "text": guidance,
         "cache_control": {"type": "ephemeral"},
     })
-    if tor_brief or win_strategy or document_lock or submission_outline:
+    if extraction_errors:
+        logger.warning(
+            f"  {len(extraction_errors)} tender-reading step(s) failed; the draft "
+            "records them under extraction_warnings for the reviewer"
+        )
+    if (
+        tor_brief or win_strategy or document_lock or submission_outline
+        or extraction_errors or eligibility_check
+    ):
         blocks.append({
             "type": "meta",
             "tender_brief": tor_brief,
@@ -1661,6 +1702,8 @@ def build_system_blocks(
             "document_lock": document_lock,
             "tor_breakdown": tor_breakdown,
             "submission_outline": submission_outline,
+            "eligibility_check": eligibility_check,
+            "extraction_warnings": extraction_errors,
         })
     return blocks
 
@@ -3008,6 +3051,10 @@ write a bracketed marker; the quality gate lists it for the reviewer. State no m
 {eoi_criteria}{QUALITY_SUFFIX}""",
         ),
     }
+    if outline.get("work_plan_required"):
+        # The REOI asks for a work plan / timeline: write it. Otherwise an EOI
+        # carries none (shortlisting stage, not a full proposal).
+        jobs["work_plan"] = lambda: generate_work_plan(analysis, system_blocks)
     sections = _run_parallel_sections(jobs)
     evidence_digest = "\n\n".join(
         f"[{k}]\n{(sections.get(k) or '')[:2500]}"
@@ -3511,7 +3558,9 @@ def _generate_technical_proposal_body_fallback(
         include.append("Analysis approach for the evidence this assignment will produce")
     if "team_section" not in skip and "key_experts" not in skip:
         include.append("Named team and roles against the personnel requirements")
-    if "work_plan" not in skip:
+    if "work_plan" not in skip and (
+        submission_type != "EOI" or item.get("require_gantt")
+    ):
         include.append(
             "Work plan with a complete markdown Gantt (activities x weeks/months)"
         )

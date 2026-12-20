@@ -1,8 +1,9 @@
 """The quality gate every draft passes before anyone is told it is ready.
 
 The gate scores the draft that was actually written, not the model's opinion
-of it. A draft is READY only when it scores at least QUALITY_BAR of 100 and
-has no blocker. Anything else is BLOCKED, and the review email subject and the
+of it. A draft is READY only when it scores at least the effective bar of 100
+(QUALITY_BAR, raised to the tender's technical pass mark when the tender
+states a higher one) and has no blocker. Anything else is BLOCKED, and the review email subject and the
 dashboard both say so.
 
 Criteria, in order, and the source is always named:
@@ -76,6 +77,7 @@ STANDARD_CRITERIA = (
 )
 
 _META_KEYS = {
+    "eligibility_check", "extraction_warnings",
     "submission_type", "lightweight", "lightweight_reason", "quality_score",
     "claim_grounding", "tender_brief", "win_strategy", "document_lock",
     "section_order", "omitted_financial", "submission_outline",
@@ -269,6 +271,37 @@ def find_blockers(sections: dict, criteria_source: str) -> list[dict]:
     return blockers
 
 
+# ── Bar ─────────────────────────────────────────────────────────────────────
+
+def tender_pass_mark(analysis: dict | None) -> float | None:
+    """The tender's stated minimum technical score (percent), or None.
+
+    Read from analysis['evaluation_method']. Analyses written before that
+    field existed simply have no pass mark, and the house bar applies.
+    """
+    from intelligence.analysis_schema import technical_pass_mark_percent
+
+    analysis = analysis if isinstance(analysis, dict) else {}
+    return technical_pass_mark_percent(analysis.get("evaluation_method"))
+
+
+def effective_bar(analysis: dict | None) -> float:
+    """max(QUALITY_BAR, the tender's technical pass mark).
+
+    A tender that disqualifies anything under 75 or 80 technical points must
+    never see a 72 reported as READY. The house bar is a floor: a tender with
+    a lower pass mark (60) does not lower our own standard.
+    """
+    mark = tender_pass_mark(analysis)
+    if mark is None:
+        return float(QUALITY_BAR)
+    return float(max(float(QUALITY_BAR), mark))
+
+
+def _bar_label(bar: float) -> str:
+    return f"{bar:g}"
+
+
 # ── Score ──────────────────────────────────────────────────────────────────
 
 def score_draft(sections: dict, analysis: dict | None) -> dict:
@@ -315,17 +348,44 @@ def score_draft(sections: dict, analysis: dict | None) -> dict:
             "inferred": source == SOURCE_STANDARD,
         })
     score = round(100.0 * earned / total, 1) if rows else 0.0
-    status = READY if score >= QUALITY_BAR and not blockers else BLOCKED
-    return {
+    bar = effective_bar(analysis)
+    pass_mark = tender_pass_mark(analysis)
+    eligibility = _eligibility_summary(sections)
+    if eligibility.get("blocking"):
+        for gap in eligibility.get("gaps") or []:
+            blockers.append({"kind": "eligibility_gap", "section": "", "text": _clean(gap)[:120]})
+    status = READY if score >= bar and not blockers else BLOCKED
+    result = {
         "status": status,
         "score": score,
-        "bar": QUALITY_BAR,
+        "bar": bar,
+        "house_bar": QUALITY_BAR,
+        "tender_pass_mark": pass_mark,
+        "bar_source": "tender_pass_mark" if pass_mark is not None and pass_mark > QUALITY_BAR else "house",
         "criteria_source": source,
         "criteria_note": SOURCE_NOTES[source],
         "rows": out_rows,
         "blockers": blockers,
         "blocker_counts": _counts(blockers),
-        "headline": headline(status, score, blockers, source),
+        "headline": headline(status, score, blockers, source, bar=bar, eligibility=eligibility),
+    }
+    if eligibility:
+        result["eligibility"] = eligibility
+    return result
+
+
+def _eligibility_summary(sections: dict) -> dict:
+    """Pre-draft eligibility findings carried onto the gate (informative)."""
+    check = sections.get("eligibility_check") if isinstance(sections, dict) else None
+    if not isinstance(check, dict) or not check:
+        return {}
+    gaps = [str(g) for g in (check.get("gaps") or []) if str(g or "").strip()]
+    confirm = [str(c) for c in (check.get("to_confirm") or []) if str(c or "").strip()]
+    return {
+        "status": check.get("status") or "",
+        "gaps": gaps,
+        "to_confirm": confirm,
+        "blocking": bool(check.get("blocking")) and bool(gaps),
     }
 
 
@@ -343,11 +403,23 @@ _KIND_LABEL = {
     "template_numbering": "leaked template numbering",
     "invented_weight": "evaluation weights the ToR does not state",
     "short_section": "outline sections under 80 words",
+    "eligibility_gap": "eligibility gaps against the company profile",
 }
 
 
-def headline(status: str, score: float, blockers: list[dict], source: str) -> str:
-    text = f"Quality {score:g}/100 (bar {QUALITY_BAR}) — {status}."
+def headline(
+    status: str,
+    score: float,
+    blockers: list[dict],
+    source: str,
+    *,
+    bar: float | None = None,
+    eligibility: dict | None = None,
+) -> str:
+    bar = float(QUALITY_BAR) if bar is None else float(bar)
+    text = f"Quality {score:g}/100 (bar {_bar_label(bar)}) — {status}."
+    if bar > QUALITY_BAR:
+        text += f" The tender's technical pass mark ({_bar_label(bar)}) raises the bar."
     counts = _counts(blockers)
     if counts:
         text += " " + "; ".join(
@@ -355,6 +427,11 @@ def headline(status: str, score: float, blockers: list[dict], source: str) -> st
         ) + "."
     if source != SOURCE_TOR:
         text += " " + SOURCE_NOTES[source]
+    eligibility = eligibility or {}
+    gaps = eligibility.get("gaps") or []
+    if gaps and not eligibility.get("blocking"):
+        noun = "gap" if len(gaps) == 1 else "gaps"
+        text += f" Eligibility: {len(gaps)} possible {noun} against the company profile — check before submitting."
     return text
 
 

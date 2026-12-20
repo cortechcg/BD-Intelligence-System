@@ -79,6 +79,8 @@ _SKIP_KEYS = {
     "tender_brief",
     "win_strategy",
     "document_lock",
+    "eligibility_check",
+    "extraction_warnings",
     "section_order",
     "omitted_financial",
     "submission_outline",

@@ -203,6 +203,27 @@ ANALYSIS_SCHEMA = """
     "disqualifying_conditions": ["conditions the document says will reject, disqualify, or treat a bid as non-responsive, empty if none stated"]
   },
 
+  "eligibility": {
+    "requirements": ["verbatim conditions a FIRM must meet to be eligible to bid (registration, years in business, similar assignments, licences, tax compliance, nationality/origin rules), empty if none stated"],
+    "disqualifiers": ["verbatim conditions that make a firm ineligible or its bid non-responsive, empty if none stated"],
+    "joint_venture_allowed": "true if JV/consortium bids are allowed, false if expressly prohibited, null if not stated",
+    "joint_venture_conditions": ["verbatim JV / consortium / sub-contracting rules, empty if none"],
+    "local_registration_required": "true only if the document requires registration/incorporation in a named country or locally; null if not stated",
+    "registration_countries": ["countries where the firm must be registered, empty if none"],
+    "nationality_restrictions": ["eligible-country / origin / sanction rules, empty if none"],
+    "minimum_years_experience": "number of years the FIRM must have existed or operated, null if not stated (not an individual expert's years)",
+    "minimum_similar_assignments": "number of similar assignments the FIRM must show, null if not stated"
+  },
+
+  "evaluation_method": {
+    "method": "QCBS / QBS / LCS / FBS / CQS / SSS / LPTA / OTHER, or null if not stated",
+    "technical_weight_percent": "number or null — weight of the technical score in the combined score",
+    "financial_weight_percent": "number or null — weight of the financial score in the combined score",
+    "technical_pass_mark": "number or null — minimum technical score a bid must reach to be considered, as stated (e.g. 70, 75, 80)",
+    "technical_max_score": "number or null — the maximum technical score the pass mark is out of (usually 100)",
+    "quote": "the verbatim sentence stating the method, weights, or pass mark, empty if none"
+  },
+
   "bid_analysis": {
     "is_consultancy_contract": "boolean — TRUE if a company/firm is being hired to deliver a product, study, evaluation, assessment, or service with defined deliverables and a scope of work. FALSE only if this is a pure individual staff vacancy with no deliverables (salaried employment). DEFAULT TO TRUE when in doubt.",
     "submission_type": "EOI or FULL_PROPOSAL — EOI if the document explicitly requests an Expression of Interest, REOI, pre-qualification, or shortlisting submission. FULL_PROPOSAL if it requests a Technical Proposal, RFP response, or doesn't specify a lighter stage. DEFAULT TO FULL_PROPOSAL WHEN GENUINELY AMBIGUOUS.",
@@ -289,6 +310,12 @@ If a field is not in the document, use null / empty — do not guess.
 required_annexes and disqualifying_conditions stay empty unless the
 document names the annex or states that a bid will be rejected,
 disqualified, or treated as non-responsive. Do not invent either.
+eligibility = who may bid at all (firm registration, years in business,
+similar-assignment counts, JV/consortium rules, local-registration and
+nationality rules), copied verbatim. evaluation_method = how technical and
+financial scores combine (QCBS 80/20, LCS, FBS, CQS ...) and the minimum
+technical pass mark. Leave every field null / empty when the document does
+not state it — never assume a pass mark, a method, or a weight split.
 Copy facts; do not invent clients, countries, budgets, or credentials.
 
 SCHEMA — return a JSON object matching this exactly:

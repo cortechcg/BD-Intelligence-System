@@ -26,13 +26,16 @@ from intelligence.quality_gate import (
     SOURCE_TOR,
     find_blockers,
 )
+from intelligence.tender_reader import MAX_TENDER_CHARS
 from utils.errors import SpendCapError
 from utils.llm import complete, get_text, loads_json_object
 from utils.untrusted import wrap_untrusted
 
 # A missing mandatory item cannot look like a near-pass against the bar of 70.
 MANDATORY_CAP = 49.0
-_TOR_CHARS = 100_000
+# The grader reads as much of the tender as the drafting pipeline does. At
+# 100k it never saw scoring annexes the writers were told to satisfy.
+_TOR_CHARS = MAX_TENDER_CHARS
 _SECTION_CHARS = 6_000
 _DRAFT_CHARS = 60_000
 
@@ -44,6 +47,7 @@ def _format_score(value) -> str:
 _NOT_PROSE = {
     "submission_type", "lightweight", "lightweight_reason", "quality_score",
     "claim_grounding", "tender_brief", "win_strategy", "document_lock",
+    "eligibility_check", "extraction_warnings",
     "section_order", "omitted_financial", "submission_outline",
     "required_attachments", "required_forms", "format_compliance",
     "requirement_alignment", "claim_sheet", "draft_editor", "committee_grade",
@@ -697,6 +701,15 @@ def _page_over(limit: dict, prose: dict[str, str], headings: dict[str, str]) -> 
     return words > int(budget["max_words"] * 1.08)
 
 
+def _panel_bar(sections: dict) -> float:
+    """The quality gate's effective bar (house bar or tender pass mark)."""
+    gate = sections.get("quality_gate") if isinstance(sections, dict) else None
+    bar = gate.get("bar") if isinstance(gate, dict) else None
+    if isinstance(bar, (int, float)) and not isinstance(bar, bool) and 0 < bar <= 100:
+        return float(max(float(QUALITY_BAR), float(bar)))
+    return float(QUALITY_BAR)
+
+
 def assemble_grade(
     requirements: dict | None,
     model_grade: dict | None,
@@ -904,7 +917,8 @@ def assemble_grade(
             gaps.append(f"{section_rows[-1]['heading']} misses: {miss}")
     gaps = _unique(gaps)[:8]
     cap_hit = cap_applied and score_before > MANDATORY_CAP
-    blocked = overall < QUALITY_BAR or cap_applied or mandatory_partial or bool(gaps)
+    bar = _panel_bar(sections)
+    blocked = overall < bar or cap_applied or mandatory_partial or bool(gaps)
     status = "ERROR" if scored_criteria and unscored_count * 2 > len(scored_criteria) else (BLOCKED if blocked else READY)
     cap_reason = ""
     if cap_hit and mandatory_missing:
@@ -913,14 +927,14 @@ def assemble_grade(
         cap_reason = "a disqualifying limit is missed"
     elif cap_hit:
         cap_reason = "the evaluation criteria could not be grounded in the ToR"
-    headline = _headline(overall, status, notes[source], cap_reason=cap_reason, gap_count=len(gaps), mention_note=(source != "tor"))
+    headline = _headline(overall, status, notes[source], cap_reason=cap_reason, gap_count=len(gaps), mention_note=(source != "tor"), bar=bar)
     stored_requirements = {
         key: value for key, value in requirements.items() if key != "origin"
     }
     return {
         "status": status,
         "score": None if status == "ERROR" else round(overall, 1),
-        "bar": QUALITY_BAR,
+        "bar": bar,
         "headline": headline,
         "criteria_source": source,
         "criteria_note": notes[source],
@@ -1094,8 +1108,10 @@ def _headline(
     cap_reason: str = "",
     gap_count: int = 0,
     mention_note: bool = False,
+    bar: float | None = None,
 ) -> str:
-    text = f"Panel grade {_format_score(score)}/100 (bar {QUALITY_BAR:g}) — {status}."
+    bar = float(QUALITY_BAR) if bar is None else float(bar)
+    text = f"Panel grade {_format_score(score)}/100 (bar {bar:g}) — {status}."
     if cap_reason:
         text += f" Score capped at {MANDATORY_CAP:g} because {cap_reason}."
     if gap_count:
