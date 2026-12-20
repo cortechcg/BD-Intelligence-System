@@ -11,6 +11,8 @@ This module never writes. Triggering lives in ``dashboard/triggers.py``.
 """
 from __future__ import annotations
 
+from database import library_store
+
 import base64
 import binascii
 import json
@@ -1188,7 +1190,7 @@ def outcome_census() -> dict:
     note_parts: list[str] = []
 
     try:
-        res = sb.table("proposal_embeddings").select("won", count="exact").limit(5000).execute()
+        res = library_store.table(sb, "proposal_embeddings").select("won", count="exact").limit(5000).execute()
         for row in res.data or []:
             if row.get("won") is True:
                 won += 1

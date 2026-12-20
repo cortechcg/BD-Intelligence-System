@@ -7,6 +7,8 @@ application code.
 
 from __future__ import annotations
 
+from database import library_store
+
 from typing import Sequence
 
 from loguru import logger
@@ -420,7 +422,7 @@ def collect_matching_store_records(
 
     try:
         rows = (
-            sb.table("proposal_embeddings")
+            library_store.table(sb, "proposal_embeddings")
             .select("airtable_proposal_id, project_title, won, metadata")
             .execute()
             .data

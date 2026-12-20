@@ -172,6 +172,10 @@ def test_trusted_guidance_contains_house_style_and_lessons(monkeypatch):
     )
     monkeypatch.setattr(proposal_writer, "search_past_proposals", lambda *a, **k: [])
     monkeypatch.setattr(proposal_writer, "load_ranked_past_proposals", lambda *a, **k: [])
+    # Style guides come from the style_artifacts table now, not a committed file.
+    import utils.style_store
+    monkeypatch.setattr(utils.style_store, "load_style_artifact",
+                        lambda kind: "- Numbered headings, short paragraphs" if kind.endswith("_style") else "")
     guidance = proposal_writer._build_guidance_block({
         "opportunity": {"client": "UNICEF", "donor": "UNICEF"},
     })

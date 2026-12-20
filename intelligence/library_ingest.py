@@ -6,6 +6,8 @@ Extracted text is data. Callers store it; they do not render it as HTML.
 """
 from __future__ import annotations
 
+from database import library_store
+
 import hashlib
 import io
 import re
@@ -224,7 +226,7 @@ def ingest_cv(supabase, doc_row: dict, consultant: dict, text: str) -> str:
     if result != "embedded":
         raise RuntimeError(result or "CV embedding failed")
     found = (
-        supabase.table("cv_embeddings")
+        library_store.table(supabase, "cv_embeddings")
         .select("id")
         .eq("airtable_consultant_id", consultant_id)
         .limit(1)
@@ -233,7 +235,7 @@ def ingest_cv(supabase, doc_row: dict, consultant: dict, text: str) -> str:
     rows = found.data or []
     embedding_id = str(rows[0]["id"]) if rows else ""
     today = date.today().isoformat()
-    supabase.table("consultants").update(
+    library_store.table(supabase, "consultants").update(
         {
             "cv_text": text,
             "cv_last_updated": today,

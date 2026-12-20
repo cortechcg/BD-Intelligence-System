@@ -59,6 +59,20 @@ def complete(
     from utils.observability import assert_under_spend_cap, record_usage
 
     assert_under_spend_cap()
+    if routes_to_bd_cortech(stage):
+        try:
+            response = _complete_bd_cortech(messages, system, max_tokens)
+            record_usage(response, _bd_cortech_config()["model"], stage=stage)
+            return response
+        except Exception as exc:  # endpoint down, timeout, bad output
+            if _bd_cortech_config()["fallback"] != "hosted":
+                raise
+            from loguru import logger
+
+            logger.warning(
+                f"BD.Cortech unavailable for stage {stage!r} ({type(exc).__name__}); "
+                "falling back to the hosted model"
+            )
     client = get_anthropic_client(timeout=timeout, max_retries=max_retries)
     kwargs = {
         "model": model,
@@ -176,3 +190,104 @@ def loads_json_object(text: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError("expected a JSON object")
     return data
+
+
+# ── BD.Cortech local provider ───────────────────────────────────────────────
+# OpenAI-compatible endpoint (Ollama /v1 or llama-server). Call sites do not
+# change: they keep calling complete(model=..., stage=...). Routing is by stage
+# prefix so grading and ToR reading can never silently move to the small model.
+
+_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
+_HEALTH_TTL_SECONDS = 60.0
+
+
+def _bd_cortech_config() -> dict:
+    import config
+
+    return {
+        "provider": getattr(config, "LLM_PROVIDER", "hosted"),
+        "base_url": getattr(config, "BD_CORTECH_BASE_URL", "http://127.0.0.1:11434/v1"),
+        "model": getattr(config, "BD_CORTECH_MODEL", "bd.cortech"),
+        "stages": tuple(getattr(config, "BD_CORTECH_STAGES", ()) or ()),
+        "timeout": float(getattr(config, "BD_CORTECH_TIMEOUT_SECONDS", 1800)),
+        "fallback": getattr(config, "BD_CORTECH_FALLBACK", "hosted"),
+    }
+
+
+def _stage_matches(stage: str, prefixes: tuple[str, ...]) -> bool:
+    stage = (stage or "").strip()
+    return bool(stage) and any(stage == p or stage.startswith(p + ":") for p in prefixes)
+
+
+def bd_cortech_healthy(base_url: str | None = None, timeout: float = 3.0) -> bool:
+    """True when the local endpoint lists models. Cached for a minute."""
+    import time
+
+    import httpx
+
+    url = (base_url or _bd_cortech_config()["base_url"]).rstrip("/")
+    now = time.monotonic()
+    cached = _HEALTH_CACHE.get(url)
+    if cached and now - cached[0] < _HEALTH_TTL_SECONDS:
+        return cached[1]
+    try:
+        ok = httpx.get(f"{url}/models", timeout=timeout).status_code == 200
+    except Exception:
+        ok = False
+    _HEALTH_CACHE[url] = (now, ok)
+    return ok
+
+
+def routes_to_bd_cortech(stage: str) -> bool:
+    cfg = _bd_cortech_config()
+    if cfg["provider"] not in ("bd_cortech", "auto"):
+        return False
+    if not _stage_matches(stage, cfg["stages"]):
+        return False
+    if cfg["provider"] == "auto":
+        return bd_cortech_healthy(cfg["base_url"])
+    return True
+
+
+def _flatten_content(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return system_text(content) or ""
+    return str(content or "")
+
+
+def to_openai_messages(messages: list[dict], system: Any = None) -> list[dict]:
+    """Anthropic-style messages + system blocks -> OpenAI chat messages."""
+    out: list[dict] = []
+    flat_system = system_text(system)
+    if flat_system:
+        out.append({"role": "system", "content": flat_system})
+    for message in messages or []:
+        role = message.get("role") or "user"
+        if role not in ("user", "assistant", "system"):
+            role = "user"
+        out.append({"role": role, "content": _flatten_content(message.get("content"))})
+    return out
+
+
+def _complete_bd_cortech(messages: list[dict], system: Any, max_tokens: int):
+    from openai import OpenAI
+
+    cfg = _bd_cortech_config()
+    client = OpenAI(
+        base_url=cfg["base_url"],
+        api_key="local",  # required by the SDK, ignored by Ollama / llama-server
+        timeout=cfg["timeout"],
+        max_retries=1,
+    )
+    response = client.chat.completions.create(
+        model=cfg["model"],
+        messages=to_openai_messages(messages, system),
+        max_tokens=max_tokens,
+        temperature=0.6,
+        top_p=0.9,
+    )
+    if not get_text(response).strip():
+        raise ValueError("BD.Cortech returned empty text")
+    return response

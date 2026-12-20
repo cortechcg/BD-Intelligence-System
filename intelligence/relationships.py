@@ -402,7 +402,9 @@ def extract_from_proposals_dir(
     persist: bool = False,
     index: Sequence | None = None,
 ) -> list[RelationshipEdge]:
-    root = Path(directory) if directory else Path("data/proposals")
+    if not directory:
+        return []  # the repo holds no documents; use extract_from_library()
+    root = Path(directory)
     if not root.is_dir():
         return []
     from intelligence.organizations import index_with_match
@@ -471,6 +473,30 @@ def extract_from_proposal_embeddings(
                 working = index_with_match(
                     working, edge.match, entity_kind="unknown"
                 )
+            if persist:
+                try:
+                    from database import intelligence_facts as facts_store
+
+                    facts_store.persist_relationship_edge(edge)
+                except Exception:
+                    pass
+            all_edges.append(edge)
+    return all_edges
+
+
+def extract_from_library(*, persist: bool = False, index: Sequence | None = None) -> list[RelationshipEdge]:
+    """Cited JV/consortium edges from submitted proposals in the canonical library."""
+    from intelligence.organizations import index_with_match
+    from utils.document_source import canonical_proposal_texts
+
+    working = list(index or ())
+    all_edges: list[RelationshipEdge] = []
+    for doc in canonical_proposal_texts(doc_types=("technical_proposal", "eoi")):
+        edges = extract_relationship_edges(doc["extracted_text"], document_name=doc.get("original_filename") or str(doc["id"]))
+        bound = bind_relationship_edges(edges, working)
+        for edge in bound:
+            if edge.match is not None:
+                working = index_with_match(working, edge.match, entity_kind="unknown")
             if persist:
                 try:
                     from database import intelligence_facts as facts_store

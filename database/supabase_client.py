@@ -1,3 +1,4 @@
+from database import library_store
 import re
 # database/supabase_client.py
 from datetime import datetime, timezone
@@ -309,7 +310,7 @@ def upsert_cv_embedding(
     try:
         embedding = get_embedding(cv_text)
 
-        result = supabase.table("cv_embeddings").upsert({
+        result = library_store.table(supabase, "cv_embeddings").upsert({
             "airtable_consultant_id": airtable_id,
             "consultant_name": consultant_name,
             "role_title": role_title,
@@ -381,7 +382,7 @@ def search_consultants(
     """
     query_embedding = get_embedding(query_text)
     try:
-        result = supabase.rpc("match_consultants", {
+        result = library_store.rpc(supabase, "match_consultants", {
             "query_embedding": query_embedding,
             "match_threshold": match_threshold,
             # over-fetch: several chunks per CV collapse to one person below
@@ -430,7 +431,7 @@ def search_past_proposals(
         return []
 
     try:
-        result = supabase.rpc("match_proposals", {
+        result = library_store.rpc(supabase, "match_proposals", {
             "query_embedding": query_embedding,
             "match_threshold": match_threshold,
             "match_count": match_count,
@@ -441,7 +442,7 @@ def search_past_proposals(
         logger.debug("match_proposals RPC unavailable — scoring client-side")
 
     try:
-        rows = supabase.table("proposal_embeddings").select(
+        rows = library_store.table(supabase, "proposal_embeddings").select(
             "id,airtable_proposal_id,project_title,content_chunk,metadata,won,embedding"
         ).execute().data
     except Exception as e:
